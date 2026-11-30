@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from spikegd.QIF_test_bench.tester import save_run_archive
+from .tester import save_run_archive
 
 
 class RunResults:

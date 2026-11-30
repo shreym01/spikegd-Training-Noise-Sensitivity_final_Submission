@@ -27,7 +27,7 @@ from experiments.QIF_test_bench.ratio_bench import (BACKGROUND_RATE, BACKGROUND_
                          run_path)
 from spikegd.QIF_test_bench.tester import TRANSFER_CASES, TRANSFER_LEVELS, Tester  # noqa: E402
 from spikegd.QIF_test_bench.training import Trainer, TrainerConfig  # noqa: E402
-from experiments.QIF_test_bench.results import RunResults, as_results, mean_and_sd  # noqa: E402
+from spikegd.QIF_test_bench.results import RunResults, as_results, mean_and_sd  # noqa: E402
 
 TRANSFER = {case: TRANSFER_LEVELS for case in TRANSFER_CASES}   # the paper's levels 0.25 ... 2.0, both cases
 TRANSFER_SEEDS = (0, 1, 2)                                         # local_rules/config.py: N_SEEDS = 3

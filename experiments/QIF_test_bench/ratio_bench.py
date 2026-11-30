@@ -30,7 +30,7 @@ from spikegd.QIF_test_bench.network import Background, InputChannels, NetConfig,
 from spikegd.QIF_test_bench.rules import eprop, h1, rflo  # noqa: E402
 from spikegd.QIF_test_bench.tester import Tester  # noqa: E402
 from spikegd.QIF_test_bench.training import Trainer, TrainerConfig  # noqa: E402
-from experiments.QIF_test_bench.results import RunResults, as_results, mean_and_sd  # noqa: E402
+from spikegd.QIF_test_bench.results import RunResults, as_results, mean_and_sd  # noqa: E402
 
 # ---- the bench ----
 N_NEURONS = 10

@@ -46,7 +46,7 @@ jax.config.update("jax_enable_x64", True)
 
 from spikegd.QIF_test_bench.training import LOSSES  # noqa: E402
 from spikegd.QIF_test_bench.tester import Tester  # noqa: E402
-from experiments.QIF_test_bench.results import RunResults, as_results, mean_and_sd  # noqa: E402
+from spikegd.QIF_test_bench.results import RunResults, as_results, mean_and_sd  # noqa: E402
 
 N_INPUTS = 10          # the Tester's test inputs at sigma = SIGMA
 SIGMA = 0.05

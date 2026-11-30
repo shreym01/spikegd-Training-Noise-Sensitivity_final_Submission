@@ -39,7 +39,7 @@ from spikegd.QIF_test_bench.network import Background, InputChannels, NetConfig,
 from experiments.QIF_test_bench.ratio_bench import (BACKGROUND_RATE, BACKGROUND_WEIGHT, CHECKPOINT_EVERY, FREE_SIGNS, N_CYCLES,  # noqa: E402
                          N_TEST, SEEDS, TEST_JITTERS, TRAIN_JITTER, W_OUT0, cosine, rules)
 from experiments.QIF_test_bench.ratio_transfer import final_loss, supervised, transfer_inputs  # noqa: E402
-from experiments.QIF_test_bench.results import RunResults, as_results, mean_and_sd  # noqa: E402
+from spikegd.QIF_test_bench.results import RunResults, as_results, mean_and_sd  # noqa: E402
 from spikegd.QIF_test_bench.tester import TRANSFER_CASES, TRANSFER_LEVELS, Tester  # noqa: E402
 from spikegd.QIF_test_bench.training import Trainer, TrainerConfig  # noqa: E402
 

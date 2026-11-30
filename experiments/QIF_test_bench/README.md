@@ -23,7 +23,6 @@ experiments/QIF_test_bench/
   ratio_transfer.py      Transfer experiments for the readout-ratio benchmark
   fixed_k_bench.py       Fixed-k benchmark and transfer experiments
   curvature.py           Curvature analysis of completed runs
-  results.py             In-memory results and optional disk archives
   README.md
 ```
 
@@ -39,6 +38,7 @@ The reusable modules are in `spikegd/QIF_test_bench/`.
 | [oracle.py](../../spikegd/QIF_test_bench/oracle.py) | JIT-compiled simulation, exact and perturbed gradients, and spike credit |
 | [teachers.py](../../spikegd/QIF_test_bench/teachers.py) | Perturbation-based feedback and H1 ridge fitting |
 | [tester.py](../../spikegd/QIF_test_bench/tester.py) | Input jitter, transfer conditions, supervision replay, and run archives |
+| [results.py](../../spikegd/QIF_test_bench/results.py) | In-memory results and optional disk archives |
 
 ## Configure the demo
 
