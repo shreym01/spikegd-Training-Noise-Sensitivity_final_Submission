@@ -26,6 +26,8 @@ The neuron models including methods to simulate networks of them and to compute 
 
 The `experiments` folder contains scripts and notebooks to generate the main results of the paper. They can also serve as a starting point to implement new experiments.
 
+Generated experiment results use Git-ignored `experiments/<module>/outputs/` folders by default. The QIF test bench keeps runs in memory until you enable disk output.
+
 ## New Code
 For instructions on the additional code, see:
 

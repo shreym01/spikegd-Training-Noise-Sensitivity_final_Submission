@@ -1149,7 +1149,7 @@ def job_path(out_dir, cid, rule, seed):
     return Path(out_dir) / cid / rule.name / f"seed{seed}.npz"
 
 
-def run_job(i, out_dir=C.HERE / "bench_results", bench=BENCH):
+def run_job(i, out_dir=C.BENCH_RESULTS, bench=BENCH):
     cid, net, tname, rule, seed = jobs(bench)[i]
     path = job_path(out_dir, cid, rule, seed)
     if path.exists():
@@ -1172,7 +1172,7 @@ def run_job(i, out_dir=C.HERE / "bench_results", bench=BENCH):
     print(f"[{i}] {cid} {rule.name} seed {seed}: final loss {np.mean(r['loss'][-50:]):.3e} ({time.time() - t0:.0f}s)")
 
 
-def load_results(out_dir=C.HERE / "bench_results"):
+def load_results(out_dir=C.BENCH_RESULTS):
     """{config: {rule: [run per seed]}} with the npz contents as dicts (meta parsed)."""
     res = {}
     for f in sorted(Path(out_dir).glob("*/*/seed*.npz")):
@@ -1183,7 +1183,7 @@ def load_results(out_dir=C.HERE / "bench_results"):
     return res
 
 
-def summarize(out_dir=C.HERE / "bench_results"):
+def summarize(out_dir=C.BENCH_RESULTS):
     res = load_results(out_dir)
     rows = []
     if not res:

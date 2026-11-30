@@ -645,7 +645,7 @@ class TimitTask(StandardAnalysisTask):
     data_seed         seed of the validation draw and of the rate-coded spikes
     """
     data_root: str = "data/TIMIT"
-    cache_file: str | Literal[False] | None = None
+    cache_file: str | Path | Literal[False] | None = None
     encoding: str = "latency"
     latency_span: float = 0.9
     max_rate: float = 20.0
@@ -750,6 +750,7 @@ def load_or_compute_features(sentences, cache):
         features[split] = [pair[0] for pair in pairs]
         labels[split] = [pair[1] for pair in pairs]
     if cache is not None:
+        cache.parent.mkdir(parents=True, exist_ok=True)
         pack(cache, keys, features, labels)
     return features, labels
 

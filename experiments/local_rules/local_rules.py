@@ -15,7 +15,7 @@ import matplotlib.pyplot as plt
 import matplotlib.ticker
 import numpy as np
 
-RESULTS = C.HERE / "bench_results"
+RESULTS = C.BENCH_RESULTS
 
 
 def run_demo(system, initial, rules, n_trials):

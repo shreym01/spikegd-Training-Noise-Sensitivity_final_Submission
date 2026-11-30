@@ -52,14 +52,14 @@ Set `task_name` and `task_options` in **Configuration**. Set `jacobian` to `murr
 | `mnist` | Local MNIST IDX files, with one class label per image |
 | `timit` | Local TIMIT corpus, with one phone label per frame |
 
-Set `export_path` to write the network structure and final parameters to an NPZ archive. **Export results** reloads the archive and verifies the parameters and readout. Set `figure_dir` to save `loss.png` and `rollout.png`.
+Set `export_path = "network.npz"` to write the network structure and final parameters to an NPZ archive. **Export results** reloads the archive and verifies the parameters and readout. Set `figure_dir = "figures"` to save `loss.png` and `rollout.png`. Relative output paths are resolved under this experiment's Git-ignored `outputs/` folder.
 
 ### Dataset setup
 
 For MNIST or TIMIT, set `task_options = {"data_root": "/path/to/dataset"}` in the notebook.
 
 - **MNIST** uses `train-images-idx3-ubyte`, `train-labels-idx1-ubyte`, `t10k-images-idx3-ubyte`, and `t10k-labels-idx1-ubyte`, with optional `.gz` compression. Place them in `data_root` or its `MNIST/raw` subfolder. To use the optional TorchVision downloader, install TorchVision and add `"download": True` to `task_options`.
-- **TIMIT** expects `TRAIN` and `TEST` directories containing dialect and speaker subfolders with `.PHN` and `.WAV` files. To compute features, run `python -m pip install soundfile python_speech_features` in the notebook environment. The notebook keeps computed features in memory. Set `cache_file` in `task_options` to a path to reuse features across sessions.
+- **TIMIT** expects `TRAIN` and `TEST` directories containing dialect and speaker subfolders with `.PHN` and `.WAV` files. To compute features, run `python -m pip install soundfile python_speech_features` in the notebook environment. The notebook keeps computed features in memory. Set `"cache_file": "timit_mfcc39.npz"` in `task_options` to reuse features from `outputs/` across sessions.
 
 ## Ratio, fixed-k, and transfer benchmarks
 
@@ -79,7 +79,7 @@ Worker processes use the notebook kernel's Python environment and return their r
 
 By default, `ratio_results` and `fixed_k_results` hold completed runs in the kernel. Training figures and job messages are displayed inline, and summary rows are available in the notebook variables. Rerunning a batch cell reuses completed runs until you restart the kernel. After changing `batch_trials`, clear the in-memory runs or start a fresh kernel to retrain the same job IDs.
 
-For large sweeps or to resume after a restart, set `ratio_output` or `fixed_k_output` to a results directory. That benchmark reads and writes NPZ archives and exports its summary tables and training figure there. Existing results directories can be used directly.
+For large sweeps or to resume after a restart, set `ratio_output = "ratio_results"` or `fixed_k_output = "fixed_k_results"`. That benchmark reads and writes NPZ archives and exports its summary tables and training figure under `outputs/`. Use an absolute path to resume from an existing results directory elsewhere.
 
 For a short ratio smoke test, set `run_ratio = True`, `batch_workers = 1`, `batch_trials = 10`, and `ratio_filter = "exact|0.3|0"`.
 

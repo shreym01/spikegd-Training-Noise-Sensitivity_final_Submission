@@ -2,10 +2,13 @@
 **/__pycache__
 experiments/mnist/data
 .ipynb_checkpoints/
+/experiments/*/outputs/
+
+# Legacy experiment output paths
 experiments/QIF_test_bench/output/
 experiments/local_rules/output/
 experiments/local_rules/logs/
-experiments/local_rules/bench_results/summary.csv
+experiments/local_rules/bench_results/
 experiments/capacity_bound/output/
 /ratio_results/
 /fixed_k_results/

@@ -8,6 +8,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from multiprocessing import get_context
 from numbers import Integral
+from pathlib import Path
 
 # Set the experiment defaults before importing JAX. Shell overrides remain available.
 os.environ.setdefault("JAX_PLATFORMS", "cpu")
@@ -30,19 +31,23 @@ from spikegd.QIF_test_bench.rules import ExactGradient, rflo  # noqa: E402
 from spikegd.QIF_test_bench.tasks import AddTask, CopyTask, CyclicTask, MnistTask, TimitTask  # noqa: E402
 from spikegd.QIF_test_bench.training import LOSSES, Figure, Trainer, TrainerConfig  # noqa: E402
 
+OUTPUT_DIR = Path(__file__).resolve().parent / "outputs"
 
 TASKS = {
     "cyclic": (CyclicTask, dict(dt=0.1)),
     "copy": (CopyTask, dict(n_symbols=3, sequence_length=3, delay=3, n_train=16, n_test=4)),
     "add": (AddTask, dict(sequence_length=4, n_train=16, n_test=4)),
     "mnist": (MnistTask, dict(n_train=16, n_test=4)),
-    "timit": (TimitTask, dict(max_sentences=4, cache_file=False)),
+    "timit": (TimitTask, dict(max_sentences=4)),
 }
 
 
 def build_task(name, **options):
     """Build a small task for the example, with overrides for its constructor."""
     task_type, defaults = TASKS[name]
+    if name == "timit":
+        cache_file = options.get("cache_file")
+        options["cache_file"] = OUTPUT_DIR / cache_file if cache_file else False
     return task_type(**(defaults | options))
 
 

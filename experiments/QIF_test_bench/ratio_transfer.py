@@ -116,7 +116,7 @@ def final_loss(data):
 
 
 def summarize(out):
-    """ratio_results/transfer_table.csv: per condition, rule and ratio, the mean over seeds of the final train loss
+    """Per condition, rule and ratio, the mean over seeds of the final train loss
     under transfer, the same rule's main-run loss, their ratio (how much the rule degrades) and the ratio to exact
     under the same condition."""
     results = as_results(out)

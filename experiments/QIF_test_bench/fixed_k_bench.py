@@ -7,7 +7,7 @@ the input (rate 1, weight 4 per neuron), w = -1, W_out(0) ~ U(0.5, 1.5), no Dale
 jitter 0.05; tests at 0.05 ... 1.0; order test) and what is saved per run.
 
 
-Run files: fixed_k_results/runs/<rule>__N<N>__s<seed>.npz (the layout of ratio_bench's).
+When saved, main runs are under <results directory>/runs/<rule>__N<N>__s<seed>.npz.
 
 Transfer test (tester.py), after the main runs: under each condition of TRANSFER (input jitter of the base input,
 or a perturbation of the initial weights, at each level), every rule trains again. The supervised rules (teacher B,
@@ -15,7 +15,7 @@ H1) get the supervision of their finished main run frozen and replayed, with no 
 B train as usual under the same condition, as references.
 
 
-Transfer run files: fixed_k_results/transfer/<case>_<level>/runs/<rule>__N<N>__s<seed>.npz.
+When saved, transfer runs are under transfer/<case>_<level>/runs/ in the same results directory.
 """
 import os
 

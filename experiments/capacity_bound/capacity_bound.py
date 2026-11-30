@@ -20,7 +20,7 @@ from spikegd.capacity_bound.validation import (
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
-OUTPUT_DIR = Path(__file__).resolve().parent / "output"
+OUTPUT_DIR = Path(__file__).resolve().parent / "outputs"
 
 
 # ---- Paper figures ----

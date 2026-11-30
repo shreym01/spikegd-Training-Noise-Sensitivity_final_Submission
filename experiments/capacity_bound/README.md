@@ -20,7 +20,7 @@ experiments/capacity_bound/
   capacity_bound.ipynb  Figure selection, inline plots, and validation
   capacity_bound.py     Figure generation and validation helpers
   README.md
-  output/               Generated SVGs, numerical report, and pseudospike cache
+  outputs/              Generated SVGs, numerical report, and pseudospike cache
 ```
 
 The reusable numerical modules are in `spikegd/capacity_bound/`.
@@ -47,4 +47,4 @@ The reusable numerical modules are in `spikegd/capacity_bound/`.
 
 The NumPy simulator and basic checks run by default. For full gradient validation, install SciPy and mpmath with `python -m pip install scipy mpmath` and set `RUN_FULL_VALIDATION = True` in the notebook. Full validation uses float64 JAX and records the reference implementation, tolerance, and known errata.
 
-The notebook saves SVGs and `RUN_RESULTS.md` under `output/` by default. Change `OUTPUT_DIR` in the configuration cell to choose another location. Rerunning a figure or check updates its own report section. The first pseudospike run writes `data/pseudospike_data.npz` inside the output folder. Later runs use that cache unless `RECOMPUTE_PSEUDOSPIKE = True`.
+The notebook saves SVGs and `RUN_RESULTS.md` under the Git-ignored `outputs/` folder. To keep runs separate, set `OUTPUT_DIR = bench.OUTPUT_DIR / "my-run"` in the configuration cell. Rerunning a figure or check updates its own report section. The first pseudospike run writes `data/pseudospike_data.npz` inside the output folder. Later runs use that cache unless `RECOMPUTE_PSEUDOSPIKE = True`.

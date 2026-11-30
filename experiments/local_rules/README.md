@@ -20,9 +20,11 @@ experiments/local_rules/
   rflo_bench.ipynb  RFLO demo, batch sweeps, and paper ablations
   local_rules.py    Notebook workflow helpers, paper panels, and tables
   README.md
-  bench_results/    Generated RFLO run archives, job lists, and logs
-  logs/             Paper training logs
-  output/           Paper dataset archives, panels, and tables
+  outputs/          Git-ignored experiment files
+    bench_results/  RFLO run archives, job lists, logs, and summary
+    logs/           Paper training logs
+    data/           Paper recordings, fits, ablation runs, and firing rates
+    figs/           Paper panels and tables
 ```
 
 The reusable modules are in `spikegd/local_rules/`.
@@ -38,7 +40,7 @@ The published task and the RNN experiment share helpers for input, target, and o
 
 ## RFLO benchmark
 
-Under **Run full workflows**, open **RFLO jobs**. Use `RFLO_FILTER` to match job names or `RFLO_JOB_INDICES` to select specific indices. Enable `SHOW_RFLO_JOBS` to preview the selection or `RUN_RFLO_BATCH` to run it. Set `RFLO_WORKERS` for parallel jobs and `RFLO_OUTPUT` for the results folder. The batch writes a job list, per-job logs, and `summary.csv` and reuses completed runs. To summarize saved runs, enable `SUMMARIZE_RFLO`.
+Under **Run full workflows**, open **RFLO jobs**. Use `RFLO_FILTER` to match job names or `RFLO_JOB_INDICES` to select specific indices. Enable `SHOW_RFLO_JOBS` to preview the selection or `RUN_RFLO_BATCH` to run it. Set `RFLO_WORKERS` for parallel jobs. The batch reuses completed runs and writes a job list, per-job logs, and `summary.csv` to `RFLO_OUTPUT`, which defaults to `outputs/bench_results/`. To summarize saved runs, enable `SUMMARIZE_RFLO`.
 
 ## Published spike-time ablations
 
@@ -69,7 +71,7 @@ The published settings are defined in the package configuration. [config.py](../
 
 ## Paper figures and tables
 
-| Paper output | Path under `output/figs/` |
+| Paper output | Path under `outputs/figs/` |
 | --- | --- |
 | Fig. 2. Loss curves at level 0 and final loss versus input jitter or initial weight scale | `panels/loss_perturb_level0`, `panels/final_perturb`, `panels/final_init` |
 | Table 2. Final loss × 1e3 per rule and level | `table_final_loss.tex` |
@@ -82,7 +84,7 @@ Fig. 14 uses `perturb` and Fig. 15 uses `init`. The notebook saves every panel a
 
 ## Data
 
-| Path under `output/data/` | Contents |
+| Path under `outputs/data/` | Contents |
 | --- | --- |
 | `fit_data.npz` | Exact-gradient recording on the task input |
 | `fit_inputs/` | Recordings for additional inputs |

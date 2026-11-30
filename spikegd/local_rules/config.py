@@ -10,14 +10,16 @@ os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("XLA_FLAGS", "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1")
 
 HERE = Path(__file__).resolve().parents[2] / "experiments" / "local_rules"
-DATA = HERE / "output" / "data"
+OUTPUT_DIR = HERE / "outputs"
+BENCH_RESULTS = OUTPUT_DIR / "bench_results"
+DATA = OUTPUT_DIR / "data"
 FITS = DATA / "fits"
 RUNS = DATA / "ablation"
 RECORDING = DATA / "fit_data.npz"         # exact run on input 0 (the task input)
 FIT_INPUTS = DATA / "fit_inputs"          # exact runs on inputs 1, 2, ... (input_<k>.npz)
-FIGS = HERE / "output" / "figs"
+FIGS = OUTPUT_DIR / "figs"
 PANELS = FIGS / "panels"
-LOGS = HERE / "logs"
+LOGS = OUTPUT_DIR / "logs"
 
 # Published task of Klos & Memmesheimer (rnn.ipynb).
 TASK = {"seed": 7, "tau": 1.0, "eps": 1e-6, "alpha": 10.0, "N": 10, "w_in_exc": 5.0, "w_in_inh": -5.0,
