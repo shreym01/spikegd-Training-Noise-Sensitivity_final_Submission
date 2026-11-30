@@ -41,7 +41,7 @@ N_HIDDEN_SPIKES = 8                        # off-target outputs used per neuron
 BLOCK = 50                                 # alternating train / held-out blocks of recordings
 BASE_FIT = {"q": True, "A": True, "C": True, "Cx": True, "Coff": True, "off": "C",
             "r_A": 1.0, "r_C": 1e-3, "r_C_off": 1.0}
-N_FIT_INPUTS = 1                           # inputs the fit is made on (--inputs n); input 0 is the task input
+N_FIT_INPUTS = 1                           # inputs used to fit corrections; input 0 is the task input
 SEED_FIT_INPUTS = 3000                     # input k > 0 is a new Poisson sample drawn with key SEED_FIT_INPUTS + k
 FIT_INPUTS_SWEEP = (1, 5, 10, 20)          # fits compared in table_fit_inputs and final_<case>_inputs
 RIDGES = (1e-5, 1e-4, 1e-3, 1e-2, 1e-1, 1.0, 1.5, 2.0)

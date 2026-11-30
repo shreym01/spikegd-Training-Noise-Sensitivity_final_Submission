@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
@@ -251,13 +250,14 @@ def generate_capacity(output_dir: str | Path = OUTPUT_DIR) -> None:
                         c2_by_n[n].append(g["c2"] / PI)
             cap[n].append(np.percentile(tot, [10, 50, 90]))
     fig, ax = plt.subplots(
-        1, 3, figsize=(WIDTH, 2.1), gridspec_kw={"width_ratios": [1, 1.1, 1]}
+        1, 3, figsize=(WIDTH, 2.1), dpi=300, gridspec_kw={"width_ratios": [1, 1.1, 1]}
     )
     gd = np.array(gap)
     n_out, c2, B, G = gd.T
     x = np.sqrt(B) * (1 - np.exp(-G)) / PI
     pred = np.maximum(0, np.ceil((c2 - np.sqrt(B) * np.exp(-G)) / PI))
-    ax[0].plot(x, n_out, ".", ms=2, color=BLACK, alpha=0.25)
+    # Keep the scatter compact enough for Jupyter's inline output limit.
+    ax[0].plot(x, n_out, ".", ms=2, color=BLACK, alpha=0.25, rasterized=True)
     xx = np.linspace(0, x.max(), 400)
     ax[0].plot(xx, np.ceil(xx), color=VERM, lw=0.9)
     ax[0].plot(xx, np.ceil(xx) - 1, color=VERM, lw=0.9, ls="--")
@@ -577,7 +577,7 @@ def generate_pseudospike(
     DT = np.array([0.02, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5, 6])
     CACHE = (
         Path(output_dir) / "data" / "pseudospike_data.npz"
-    )  # delete it (or pass --recompute) to rerun the simulations
+    )
     if CACHE.exists() and not recompute:
         with np.load(CACHE) as cached:
             data = dict(cached)
@@ -624,7 +624,7 @@ def generate_pseudospike(
 
 # %%
 ############################
-### Command line
+### Figure selection
 ############################
 
 
@@ -679,40 +679,3 @@ def run_checks(output_dir: str | Path = OUTPUT_DIR, *, full: bool = False) -> li
         print(f"Gradient checks: {passed} passed, {errata} known errata, {unexpected} unexpected failures.")
     print(f"Validation report: {report}")
     return records
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-    figures = commands.add_parser("figures", help="Generate the paper's SVG figures.")
-    figures.add_argument(
-        "names", nargs="*", metavar="FIGURE",
-        help=f"Figures to render (default: all). Choices: {', '.join(FIGURES)}.",
-    )
-    figures.add_argument("--recompute", action="store_true", help="Recompute the pseudospike data cache.")
-    figures.add_argument("--output", type=Path, default=OUTPUT_DIR, help="Output folder.")
-    checks = commands.add_parser("check", help="Run the simulator and capacity-bound checks.")
-    checks.add_argument("--full", action="store_true", help="Include the full gradient validation.")
-    checks.add_argument("--output", type=Path, default=OUTPUT_DIR, help="Output folder.")
-    args = parser.parse_args(argv)
-
-    if args.command == "figures":
-        import matplotlib
-
-        matplotlib.use("Agg")
-        try:
-            paths = generate_figures(args.names or None, args.output, recompute=args.recompute)
-        except ValueError as error:
-            if any(name not in FIGURES for name in args.names):
-                figures.error(str(error))
-            raise
-        for path in paths:
-            print(path)
-        return 0
-
-    records = run_checks(args.output, full=args.full)
-    return int(any(not row["ok"] and not row["expected_fail"] for row in records))
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

@@ -5,7 +5,7 @@ This experiment reproduces six figures for *Exact Gradients of QIF Neurons and O
 ```text
 experiments/capacity_bound/
   capacity_bound.ipynb  Run and display selected figures and validate the simulator
-  capacity_bound.py     Figure functions and command-line runner
+  capacity_bound.py     Figure and validation functions
   README.md             Setup and run instructions
   output/               Generated SVGs, report, and pseudospike cache
 spikegd/capacity_bound/ Reusable numerical code and validation
@@ -20,21 +20,9 @@ python -m pip install -e .
 python -m jupyter notebook experiments/capacity_bound/capacity_bound.ipynb
 ```
 
-Use **Run All** to display the capacity and recurrent-current figures and save the simulator and weight-bound checks. Set `FIGURE_NAMES = tuple(bench.FIGURES)` to generate all six figures. For full gradient validation, install SciPy and mpmath with `python -m pip install scipy mpmath` and set `RUN_FULL_VALIDATION = True`.
+Use **Run All** to save and display all six figures inline and save the simulator and weight-bound checks. Set `FIGURE_NAMES` to a subset of the figure names below for a shorter run. For full gradient validation, install SciPy and mpmath with `python -m pip install scipy mpmath` and set `RUN_FULL_VALIDATION = True`.
 
-## Run from the command line
-
-Use these commands from the repository root.
-
-```sh
-python -m experiments.capacity_bound.capacity_bound figures
-python -m experiments.capacity_bound.capacity_bound figures capacity r1_train
-python -m experiments.capacity_bound.capacity_bound figures pseudospike --recompute
-python -m experiments.capacity_bound.capacity_bound check
-python -m experiments.capacity_bound.capacity_bound check --full
-```
-
-Add `--output DIR` to either command to change the destination. Report sections are updated independently, so rerunning one figure or check preserves the other sections. The pseudospike figure reuses `output/data/pseudospike_data.npz` when available. Use `--recompute` to refresh it with the float64 JAX simulation.
+Change `OUTPUT_DIR` in the configuration cell to choose where the notebook writes results. Rerunning one figure or check preserves the other report sections. The pseudospike figure uses the saved `data/pseudospike_data.npz` in that folder. Set `RECOMPUTE_PSEUDOSPIKE = True` to refresh it with float64 JAX.
 
 | Figure | Published settings |
 | --- | --- |

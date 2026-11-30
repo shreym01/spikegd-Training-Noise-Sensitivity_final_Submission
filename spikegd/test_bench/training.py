@@ -12,6 +12,7 @@ import numpy as np
 import optax
 
 from .checks import check_bool, check_choice, check_int, check_number, check_positive, check_type, is_concrete
+from .oracle import Oracle
 from .rules import LearningRule
 from .tasks import CustomAnalysisTask, NetRequirements, StandardAnalysisTask
 
@@ -152,7 +153,9 @@ def _check_pair(name, y, y_star, mask, ndim=None):
 class Checkpoint:
     """What a metric can read at a checkpoint.
 
-    net, params, task, rule, rule_state    the parts being trained, as they are now
+    net, params, task, rule, rule_state    the parts being trained; params = the weights the trial's update was
+                                            computed at (before the optimizer step)
+    oracle                                  the trainer's Oracle (exact quantities of a trial)
     trial                                   index of the trial (across trials)
     time                                    time inside the trial (None for a checkpoint at the end of a trial)
     sample, y, events, loss, grads          the trial's sample, the head's output, the events, the loss and the rule's
@@ -170,6 +173,7 @@ class Checkpoint:
     events: object = None
     loss: float | None = None
     grads: dict | None = None
+    oracle: object = None
 
 
 class Metric:
@@ -191,6 +195,34 @@ class Loss(Metric):
 
     def compute(self, checkpoint):
         return checkpoint.loss
+
+
+class Weights(Metric):
+    """The weights the trial's update was computed at: weights_net (N, N), weights_in (N, C), w_out (n_out, k)."""
+
+    name = "weights"
+
+    def compute(self, checkpoint):
+        return {key: np.asarray(checkpoint.params[key]) for key in ("weights_net", "weights_in", "w_out")}
+
+
+class RuleGradient(Metric):
+    """The rule's update direction at this trial (before the optimizer)."""
+
+    name = "rule_gradient"
+
+    def compute(self, checkpoint):
+        return {key: np.asarray(checkpoint.grads[key]) for key in ("weights_net", "weights_in", "w_out")}
+
+
+class ExactGradientAt(Metric):
+    """The exact gradient at the same weights and trial."""
+
+    name = "exact_gradient"
+
+    def compute(self, checkpoint):
+        _, grads = checkpoint.oracle.value_grad(checkpoint.params, checkpoint.sample)
+        return {key: np.asarray(grads[key]) for key in ("weights_net", "weights_in", "w_out")}
 
 
 # ---- Trainer ----
@@ -243,6 +275,9 @@ class Record:
     trials        the checkpoint trials
     times         per checkpoint trial, the times of the within-trial checkpoints
     params        the final params
+    losses        the loss of every trial (before its update)
+    skipped       trials whose update had a non-finite entry (the update is skipped; the rule's state is kept)
+    teacher       per phase, what the teacher reported (teacher rules only)
     config, rule, task, net_config    descriptions of the run
     """
     metrics: dict = field(default_factory=dict)
@@ -253,11 +288,16 @@ class Record:
     rule: str = ""
     task: str = ""
     net_config: object = None
+    losses: list = field(default_factory=list)
+    skipped: list = field(default_factory=list)
+    teacher: list = field(default_factory=list)
 
 
 class Trainer:
-    def __init__(self, net, task, rule, config=None, metrics=()):
+    def __init__(self, net, task, rule, config=None, metrics=(), params=None):
+        """params: initial weights (default net.init_params())."""
         check_type("rule", rule, LearningRule)
+        self.initial_params = params
         self.config = TrainerConfig() if config is None else config
         check_type("config", self.config, TrainerConfig)
         self.net, self.task, self.rule = net, task, rule
@@ -276,11 +316,22 @@ class Trainer:
         elif isinstance(self.task, StandardAnalysisTask):
             self.task.check(requirements)
         check_choice("split", self.config.split, self.task.splits)
-        self.params = self.net.init_params()
+        self.params = self.net.init_params() if self.initial_params is None else self.initial_params
         self.K = self.auto_K() if self.config.K == "auto" else self.config.K
         self.optimizer = self.make_optimizer()
         self.optimizer_state = self.optimizer.init(self.params)
         self.rule_state = self.rule.init_state(self.net, self.params, self.task)
+        self.oracle = Oracle(self.net, self.task, self.K, LOSSES[self.task.loss])
+        trainable = self.net.trainable_mask(self.params)
+
+        def update(params, optimizer_state, grads):
+            # trainable mask, optimizer step, projection back onto the connectivity and Dale's signs
+            grads = jax.tree_util.tree_map(lambda grad, keep: grad * keep, grads, trainable)
+            updates, optimizer_state = self.optimizer.update(grads, optimizer_state, params)
+            return self.net.project_params(optax.apply_updates(params, updates)), optimizer_state
+        self.update = jax.jit(update)
+        self.update_unjitted = update
+        self.rule.attach(self)
 
     def auto_K(self):
         """3 x (events of sample 0 at init) + 100, as in the bench; simulated with a generous cap first."""
@@ -339,17 +390,27 @@ class Trainer:
     def trial(self, index):
         """One trial: forward, loss, the rule's update, the optimizer step, the projection. Returns what the
         metrics may need."""
-        sample = self.task.sample(index, self.config.split)
-        y, events = self.net.forward(self.params, sample.spikes_in, sample.T, self.K, read_at=sample.read_at)
-        loss_fn = LOSSES[self.task.loss]
-        loss, dloss_dy = jax.value_and_grad(lambda out: loss_fn(out, sample.y_star, **self.task.loss_kwargs))(y)
-        grads, self.rule_state, info = self.rule.gradient(self.net, self.params, sample, y, events, dloss_dy,
+        sample = self.sample(index)
+        params = self.params
+        y, events = self.oracle.forward(params, sample)
+        loss, dloss_dy = self.oracle.loss_and_dloss_dy(y, sample)
+        grads, self.rule_state, info = self.rule.gradient(self.net, params, sample, y, events, dloss_dy,
                                                           self.rule_state)
-        mask = self.net.trainable_mask(self.params)
-        grads = jax.tree_util.tree_map(lambda grad, keep: grad * keep, grads, mask)
-        updates, self.optimizer_state = self.optimizer.update(grads, self.optimizer_state, self.params)
-        self.params = self.net.project_params(optax.apply_updates(self.params, updates))
-        return dict(sample=sample, y=y, events=events, loss=float(loss), grads=grads, info=info)
+        finite = all(bool(np.all(np.isfinite(np.asarray(leaf)))) for leaf in jax.tree_util.tree_leaves(grads))
+        if finite:
+            self.params, self.optimizer_state = self.update(params, self.optimizer_state, grads)
+        return dict(sample=sample, params=params, y=y, events=events, loss=float(loss), grads=grads, info=info,
+                    finite=finite)
+
+    def sample(self, index):
+        return self.task.sample(index, self.config.split)
+
+    def exact_step(self, params, optimizer_state, sample):
+        """One exact-gradient step of any network (the teacher's): returns (params, optimizer_state, loss)."""
+        loss, grads = self.oracle.value_grad(params, sample)
+        if all(bool(np.all(np.isfinite(np.asarray(leaf)))) for leaf in jax.tree_util.tree_leaves(grads)):
+            params, optimizer_state = self.update(params, optimizer_state, grads)
+        return params, optimizer_state, float(loss)
 
     def _train_online(self):
         """One rule update per trial; metrics at the checkpoint trials (and inside them)."""
@@ -359,6 +420,9 @@ class Trainer:
         for trial in range(self.config.n_trials):
             index, order = self.sample_index(trial, rng, order)
             outcome = self.trial(index)
+            record.losses.append(outcome["loss"])
+            if not outcome["finite"]:
+                record.skipped.append(trial)
             if trial in checkpoints:
                 self.record_checkpoint(record, trial, outcome)
         return record
@@ -366,12 +430,34 @@ class Trainer:
     def _train_with_teacher(self):
         """The phased algorithm (rule.teacher is set): the trials are split into P = teacher.n_corrections phases.
         In each phase
-          1. the teacher runs its trials of the phase with the exact gradient (on its own weights, or on a copy of
-             the student's if teacher_on = "student"), branching into perturbed copies at the chosen trials;
-          2. from the branches it draws the corrections it is responsible for (B for "c", alpha / A for "A");
-          3. the student runs the same trials with the corrected rule.
-        Metrics are recorded at the checkpoint trials of the student, as in _train_online."""
-        raise NotImplementedError
+          1. the teacher runs the phase's trials with the exact gradient (its own network, or a copy of the
+             student's if teacher.on_student_copy) and corrects the rule's state (teacher.run_phase);
+          2. the student runs the same trials with the corrected rule.
+        Metrics are recorded at the checkpoint trials of the student, as in _train_online; what the teacher
+        reports per phase goes to record.teacher."""
+        teacher = self.rule.teacher
+        record = Record()
+        checkpoints = set(self.checkpoint_trials())
+        rng, order = np.random.default_rng(self.config.seed), None
+        indices = []
+        for trial in range(self.config.n_trials):
+            index, order = self.sample_index(trial, rng, order)
+            indices.append(index)
+        phases = np.array_split(np.arange(self.config.n_trials), min(teacher.n_corrections, self.config.n_trials))
+        teacher_state = teacher.init_state(self)
+        for phase, trials in enumerate(phases):
+            phase_indices = [indices[trial] for trial in trials]
+            self.rule_state, teacher_state, info = teacher.run_phase(self, phase_indices, self.rule_state,
+                                                                     teacher_state, rng)
+            record.teacher.append(dict(info, phase=phase, first_trial=int(trials[0])))
+            for trial in trials:
+                outcome = self.trial(indices[trial])
+                record.losses.append(outcome["loss"])
+                if not outcome["finite"]:
+                    record.skipped.append(int(trial))
+                if trial in checkpoints:
+                    self.record_checkpoint(record, int(trial), outcome)
+        return record
 
     def record_checkpoint(self, record, trial, outcome):
         """Compute every metric at this trial: the end-of-trial metrics once, the within-trial ones at
@@ -380,9 +466,10 @@ class Trainer:
         record.trials.append(trial)
         record.times.append(times)
         for metric in self.metrics:
-            base = Checkpoint(net=self.net, params=self.params, task=self.task, rule=self.rule,
+            base = Checkpoint(net=self.net, params=outcome["params"], task=self.task, rule=self.rule,
                               rule_state=self.rule_state, trial=trial, sample=outcome["sample"], y=outcome["y"],
-                              events=outcome["events"], loss=outcome["loss"], grads=outcome["grads"])
+                              events=outcome["events"], loss=outcome["loss"], grads=outcome["grads"],
+                              oracle=self.oracle)
             if metric.within_trial:
                 value = [metric.compute(Checkpoint(**{**base.__dict__, "time": time})) for time in times]
             else:

@@ -26,11 +26,14 @@ class Sample:
     y_star      the target, shaped against the head's y (n_out, n_read) as the task's loss expects
     read_at     where the head reads y: times (n_read,) or windows (n_read, 2) of (start, end)
     T           trial length
+    merged      None, or the full input (task and background spikes merged and sorted) to simulate instead of
+                spikes_in + the network's background, e.g. a jittered copy of it (tester.py)
     """
     spikes_in: tuple
     y_star: object
     read_at: object
     T: float
+    merged: tuple | None = None
 
 
 @dataclass

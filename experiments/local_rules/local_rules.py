@@ -1,14 +1,10 @@
-"""Notebook companion and command-line workflows for the local learning rules."""
+"""Notebook workflows for the local learning rules."""
 
-import argparse
-import os
 import re
-import subprocess
-import sys
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+from experiments._batch import run_jobs
 from spikegd.local_rules import config as C
 from spikegd.local_rules import paper, rflo
 
@@ -19,8 +15,6 @@ import matplotlib.pyplot as plt
 import matplotlib.ticker
 import numpy as np
 
-MODULE = "experiments.local_rules.local_rules"
-ROOT = Path(__file__).resolve().parents[2]
 RESULTS = C.HERE / "bench_results"
 
 
@@ -405,15 +399,16 @@ def render_tables():
     print(path.read_text())
 
 
-# ---- Batch jobs and command line ----
+# ---- Batch jobs ----
 
 
-def rflo_jobs(filter_text=""):
+def rflo_jobs(filter_text="", indices=None):
     """Enumerate matching jobs by their original index, longest first."""
     matches = []
+    indices = set(indices) if indices is not None else None
     for index, (config, _, task, rule, seed) in enumerate(rflo.jobs()):
         key = f"{config}/{rule.name}/seed{seed}"
-        if filter_text in key:
+        if filter_text in key and (indices is None or index in indices):
             matches.append((index, key, rflo.TASKS[task]["n_trials"], rule.teacher))
     return sorted(matches, key=lambda job: -job[2] * (2 if job[3] else 1))
 
@@ -423,189 +418,39 @@ def format_job(job):
     return f"{index}\t{key}\t{trials} trials"
 
 
-def run_workers(commands, parallel):
-    """Execute independent jobs in fresh Python processes with one log per job."""
-    if not commands:
-        return
-
-    def run(command, log):
-        log.parent.mkdir(parents=True, exist_ok=True)
-        with log.open("w") as stream:
-            return subprocess.run(command, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT).returncode
-
-    print(f"Running {len(commands)} jobs, up to {parallel} at a time.", flush=True)
-    failed = []
-    with ThreadPoolExecutor(max_workers=parallel) as pool:
-        futures = {pool.submit(run, command, log): log for command, log in commands}
-        try:
-            for future in as_completed(futures):
-                log = futures[future]
-                if future.result():
-                    failed.append(log)
-                    print(f"Failed {log}", flush=True)
-                else:
-                    print(f"Finished {log.stem}", flush=True)
-        except KeyboardInterrupt:
-            for future in futures:
-                future.cancel()
-            raise
-    if failed:
-        raise SystemExit(f"{len(failed)} jobs failed. Logs are listed above.")
-
-
-def run_rflo_batch(out, filter_text, parallel):
-    jobs = rflo_jobs(filter_text)
+def run_rflo_batch(out, filter_text, workers, *, indices=None):
+    out = Path(out).resolve()
+    jobs = rflo_jobs(filter_text, indices)
     if not jobs:
-        print(f"No RFLO jobs match {filter_text!r}.")
+        print("No RFLO jobs match the selected filter and indices.")
         return
     out.mkdir(parents=True, exist_ok=True)
-    (out / "jobs.txt").write_text("".join(format_job(job) + "\n" for job in jobs))
-    commands = [
-        ([sys.executable, "-m", MODULE, "rflo", "--job", str(index), "--out", str(out.resolve())],
-         out / "logs" / f"job_{index}.log")
+    (out / "jobs.txt").write_text("".join(format_job(job) + "\n" for job in jobs), encoding="utf-8")
+    pending = [
+        (key, (index, out), out / "logs" / f"job_{index}.log")
         for index, key, _, _ in jobs
         if not (out / f"{key}.npz").is_file()
     ]
-    print(f"{len(jobs) - len(commands)} of {len(jobs)} jobs already saved.")
-    run_workers(commands, parallel)
+    print(f"{len(jobs) - len(pending)} of {len(jobs)} RFLO jobs already saved.")
+    failed = run_jobs(rflo.run_job, pending, workers)
     rflo.summarize(out)
+    if failed:
+        raise RuntimeError(f"{len(failed)} RFLO jobs failed. See {out / 'logs'}")
 
 
-def train_paper_batch(only, parallel):
+def train_paper_batch(only, workers):
     fits = sorted(path.stem.removeprefix("fit_") for path in C.FITS.glob("fit_*.json"))
     if only:
         fits = [name for name in fits if name in only]
     rules = [("exact", None), ("local", None)] + [("fitted", name) for name in fits]
-    commands = []
+    pending = []
     for case in C.CASES:
         for rule, fit in rules:
             result = paper.out_path(case, rule, fit)
-            if result.is_file():
-                continue
-            command = [sys.executable, "-m", MODULE, "paper", "train-case", case, rule]
-            if fit:
-                command.append(fit)
-            if (fit or rule) not in ("exact", "local", "base"):
-                command.append("--no-lyap")
-            commands.append((command, C.LOGS / f"{result.stem}.log"))
-    run_workers(commands, parallel)
-
-
-def positive_int(text):
-    value = int(text)
-    if value < 1:
-        raise argparse.ArgumentTypeError("must be a positive integer")
-    return value
-
-
-def add_paper_commands(command):
-    steps = command.add_subparsers(dest="step", required=True)
-    all_steps = steps.add_parser("all", help="Record, fit, train, and generate figures and tables.")
-    all_steps.add_argument("-j", "--parallel", type=positive_int, default=8)
-    record = steps.add_parser("record", help="Record exact-gradient runs.")
-    record.add_argument("--inputs", type=positive_int, default=C.N_FIT_INPUTS)
-    record.add_argument("--input", type=int, help="Record just this input index.")
-    fit = steps.add_parser("fit", help="Fit corrections from saved recordings.")
-    fit.add_argument("--inputs", type=positive_int, default=C.N_FIT_INPUTS)
-    fit.add_argument("--force", action="store_true", help="Recompute existing fit files.")
-    train = steps.add_parser("train", help="Run exact, local, and fitted cases in parallel.")
-    train.add_argument("fits", nargs="*", help="Only use these fitted configurations.")
-    train.add_argument("-j", "--parallel", type=positive_int, default=8)
-    for step, help_text in (("train-case", "Train one rule and case."), ("rates", "Compute firing rates.")):
-        sub = steps.add_parser(step, help=help_text)
-        sub.add_argument("case", choices=C.CASES)
-        sub.add_argument("rule", choices=("exact", "local", "fitted"))
-        sub.add_argument("fit", nargs="?", help="Fit configuration for the fitted rule.")
-        if step == "train-case":
-            sub.add_argument("--no-lyap", action="store_true", help="Skip Lyapunov probes.")
-    steps.add_parser("figures", help="Generate panels and tables from saved training runs.")
-    steps.add_parser("panels", help="Generate only the figure panels.")
-    steps.add_parser("tables", help="Generate only the LaTeX tables.")
-    steps.add_parser("check", help="Check reproduced losses against saved training runs.")
-
-
-def run_paper_command(parser, args):
-    if args.step == "all":
-        paper.record(range(C.N_FIT_INPUTS))
-        paper.fit_all()
-        train_paper_batch(None, args.parallel)
-        render_panels()
-        render_tables()
-    elif args.step == "record":
-        if args.input is not None and args.input < 0:
-            parser.error("--input must be nonnegative")
-        paper.record(range(args.inputs) if args.input is None else [args.input])
-    elif args.step == "fit":
-        paper.fit_all(args.inputs, force=args.force)
-    elif args.step == "train":
-        train_paper_batch(args.fits, args.parallel)
-    elif args.step in ("train-case", "rates"):
-        if (args.rule == "fitted") != bool(args.fit):
-            parser.error("provide a fit name when using the fitted rule")
-        if args.step == "train-case":
-            paper.train_case(args.case, args.rule, args.fit, with_lyapunov=not args.no_lyap)
-        else:
-            paper.rates(args.case, args.rule, args.fit)
-    elif args.step in ("figures", "panels", "tables"):
-        if args.step in ("figures", "panels"):
-            render_panels()
-        if args.step in ("figures", "tables"):
-            render_tables()
-    elif args.step == "check":
-        for case in C.CASES:
-            paper.check(case, "exact")
-            paper.check(case, "local")
-            paper.check(case, "fitted", "base")
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-
-    demo = commands.add_parser("demo", help="Run the short RFLO comparison.")
-    demo.add_argument("--trials", type=positive_int, default=10)
-    demo.add_argument("--seed", type=int, default=0)
-    demo.add_argument("--teacher", action="store_true", help="Include one teacher correction.")
-
-    bench = commands.add_parser("rflo", help="List jobs, run one job, or summarize RFLO results.")
-    action = bench.add_mutually_exclusive_group(required=True)
-    action.add_argument("--list", action="store_true", help="Print matching job indices.")
-    action.add_argument("--describe", action="store_true", help="Print matching jobs with settings.")
-    action.add_argument("--job", type=int, help="Run a job by its index.")
-    action.add_argument("--summarize", action="store_true", help="Write summary.csv in the results folder.")
-    bench.add_argument("--filter", default="", help="Match part of config/rule/seed.")
-    bench.add_argument("--out", type=Path, default=RESULTS)
-
-    batch = commands.add_parser("rflo-batch", help="Run matching RFLO jobs in parallel.")
-    batch.add_argument("-j", "--parallel", type=positive_int, default=max(1, (os.cpu_count() or 2) - 1))
-    batch.add_argument("-f", "--filter", default="", help="Match part of config/rule/seed.")
-    batch.add_argument("-o", "--out", type=Path, default=RESULTS)
-
-    add_paper_commands(commands.add_parser("paper", help="Run the published spike-time ablations."))
-    args = parser.parse_args()
-    if args.command == "demo":
-        system = rflo.build()
-        initial = rflo.make_init(system, args.seed)
-        rules = [rflo.EXACT, rflo.READOUT_ONLY, rflo.rflo("murray")]
-        if args.teacher:
-            rules.append(rflo.rflo("murray", "teacher", 1, M=1, R=1))
-        run_demo(system, initial, rules, args.trials)
-    elif args.command == "paper":
-        try:
-            run_paper_command(parser, args)
-        except FileNotFoundError as error:
-            parser.exit(1, f"{error}\n")
-    elif args.command == "rflo-batch":
-        run_rflo_batch(args.out, args.filter, args.parallel)
-    elif args.list or args.describe:
-        for job in rflo_jobs(args.filter):
-            print(format_job(job) if args.describe else job[0])
-    elif args.job is not None:
-        if not 0 <= args.job < len(rflo.jobs()):
-            parser.error("--job is outside the range of RFLO job indices")
-        rflo.run_job(args.job, args.out)
-    else:
-        rflo.summarize(args.out)
-
-
-if __name__ == "__main__":
-    main()
+            if not result.is_file():
+                with_lyapunov = (fit or rule) in ("exact", "local", "base")
+                pending.append((result.stem, (case, rule, fit, with_lyapunov), C.LOGS / f"{result.stem}.log"))
+    print(f"{len(pending)} paper training jobs to run.")
+    failed = run_jobs(paper.train_case, pending, workers)
+    if failed:
+        raise RuntimeError(f"{len(failed)} paper training jobs failed. See {C.LOGS}")

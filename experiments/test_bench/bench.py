@@ -1,6 +1,5 @@
-"""Configure, train, and inspect a QIF benchmark from the notebook or command line."""
+"""Configure, train, and inspect a QIF benchmark from the notebook."""
 
-import argparse
 import os
 from pathlib import Path
 
@@ -12,10 +11,11 @@ os.environ.setdefault("XLA_FLAGS", "--xla_cpu_multi_thread_eigen=false intra_op_
 
 import numpy as np  # noqa: E402
 
+from experiments._batch import run_jobs  # noqa: E402
+
 from spikegd.test_bench.network import InputChannels, NetConfig, build_net  # noqa: E402
-from spikegd.test_bench.rules import MAPS, SIGNALS, rflo  # noqa: E402
 from spikegd.test_bench.tasks import AddTask, CopyTask, CyclicTask, MnistTask, TimitTask  # noqa: E402
-from spikegd.test_bench.training import LOSSES, Figure, Trainer, TrainerConfig  # noqa: E402
+from spikegd.test_bench.training import LOSSES, Figure  # noqa: E402
 
 
 TASKS = {
@@ -102,34 +102,27 @@ def plot_rollout(task, sample, y, events):
     return fig
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--task", choices=TASKS, default="cyclic")
-    parser.add_argument("--trials", type=int, default=10)
-    parser.add_argument("--rule", choices=MAPS, default="murray")
-    parser.add_argument("--signal", choices=SIGNALS, default="W_out_targets")
-    parser.add_argument("--event-cap", type=int, help="Maximum number of events per trial (default: automatic).")
-    parser.add_argument("--data-root", help="Local MNIST or TIMIT dataset folder.")
-    parser.add_argument("--output", type=Path, help="Optional folder for plots and the trained network.")
-    args = parser.parse_args()
-    if args.task in ("mnist", "timit") and not args.data_root:
-        parser.error("--data-root is required for MNIST and TIMIT")
-    if args.data_root and args.task not in ("mnist", "timit"):
-        parser.error("--data-root is only used by MNIST and TIMIT")
-    options = {"data_root": args.data_root} if args.data_root else {}
-    task = build_task(args.task, **options)
-    net = build_task_network(task)
-    config = TrainerConfig(n_trials=args.trials, K="auto" if args.event_cap is None else args.event_cap)
-    trainer = Trainer(net, task, rflo(args.rule, signal=args.signal), config)
-    record = trainer.train()
-    sample, y, events, loss = evaluate(trainer, record)
-    print(f"{record.task} with {record.rule} | {args.trials} trials | final sample loss {loss:.6g}")
-    if args.output is not None:
-        args.output.mkdir(parents=True, exist_ok=True)
-        LossFigure().draw(record).savefig(args.output / "loss.png", dpi=150)
-        plot_rollout(task, sample, y, events).savefig(args.output / "rollout.png", dpi=150)
-        net.export(args.output / "network.npz", record.params)
+def run_batch(
+    run, jobs, out, run_path, summarize, *,
+    root, workers, job_args=(), job_list="jobs.txt", log_prefix="",
+):
+    """Run selected benchmark jobs and summarize their saved results."""
+    jobs = tuple(jobs)
+    out = (root / Path(out)).resolve()
+    manifest = out / job_list
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text("".join(f"{job}\n" for job in jobs), encoding="utf-8")
 
-
-if __name__ == "__main__":
-    main()
+    logs = manifest.parent / "logs"
+    sanitize = str.maketrans("|@+", "__p")
+    pending = [
+        (job, (job, out, *job_args), logs / f"{log_prefix}{job.translate(sanitize)}.log")
+        for job in jobs
+        if not run_path(out, job).is_file()
+    ]
+    print(f"{len(jobs)} jobs selected, {len(jobs) - len(pending)} already saved.")
+    print(f"Job list: {manifest}")
+    failed = run_jobs(run, pending, workers)
+    summarize(out)
+    if failed:
+        raise RuntimeError(f"{len(failed)} batch jobs failed. See {logs}")

@@ -9,7 +9,7 @@ limit V = -infinity, which differs from the finite reset in SpikeGD's simulator.
 """
 
 import inspect
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import jax
 import jax.numpy as jnp
@@ -49,10 +49,19 @@ def voltage(V0, b, t):
 
 
 def voltage_from_reset(b, t):
-    """V(t) after a reset (V0 = -inf), b > 0: sqrt(b) e^{-t} tan(-pi/2 + sqrt(b) (1 - e^{-t}))."""
-    root = jnp.sqrt(b)
+    """V(t) after a reset (V0 = -inf), every sign of b (the V0 -> -inf limit of eq. (c-V)), u = 1 - e^{-t}:
+        b > 0:  -sqrt(b) e^{-t} cot(sqrt(b) u)        (= sqrt(b) e^{-t} tan(-pi/2 + sqrt(b) u))
+        b = 0:  -e^{-t} / u
+        b < 0:  -sqrt(-b) e^{-t} coth(sqrt(-b) u)
+    Each branch is evaluated at a safe argument, so the derivative in b is finite on every branch."""
     decay = jnp.exp(-t)
-    return root * decay * jnp.tan(-PI / 2 + root * (1.0 - decay))
+    u = 1.0 - decay
+    root_pos = jnp.sqrt(jnp.where(b > 0, b, 1.0))
+    root_neg = jnp.sqrt(jnp.where(b < 0, -b, 1.0))
+    positive = -root_pos * decay / jnp.tan(root_pos * u)
+    negative = -root_neg * decay / jnp.tanh(root_neg * u)
+    zero = -decay / u
+    return jnp.where(b > 0, positive, jnp.where(b < 0, negative, zero))
 
 
 def spike_time(V0, b):
@@ -147,16 +156,44 @@ class LearningRule:
         grads   a dict shaped like params (the weight update direction before the optimizer)
         info    anything the diagnostics may want from this trial (traces, learning signals, ...)
     algorithm      "online" (one gradient per trial) or "teacher_phases" (see Trainer._train_with_teacher)
+    attach(trainer)  called once by the trainer after its setup (a rule that needs the trainer's oracle keeps it)
     """
 
     name = "rule"
     algorithm = "online"
+
+    def attach(self, trainer):
+        pass
 
     def init_state(self, net, params, task):
         return {}
 
     def gradient(self, net, params, sample, y, events, dloss_dy, state):
         raise NotImplementedError
+
+
+@dataclass
+class ExactGradient(LearningRule):
+    """The exact gradient (autodiff through the event simulation) of the parameter groups in `trained`; the other
+    groups get zero. ExactGradient() trains everything; ExactGradient("reservoir", ("w_out",)) only the read-out
+    weights W_out (computed from the trial's events, no backward pass through the simulation)."""
+    name: str = "exact"
+    trained: tuple = ("weights_net", "weights_in", "w_out")
+
+    def attach(self, trainer):
+        self._oracle = trainer.oracle
+
+    def gradient(self, net, params, sample, y, events, dloss_dy, state):
+        if tuple(self.trained) == ("w_out",):
+            grad_w_out = jax.grad(lambda w: jnp.sum(jnp.asarray(dloss_dy) * net.output(dict(params, w_out=w), events,
+                                                                                         sample.read_at)))(
+                params["w_out"])
+            grads = {name: jnp.zeros_like(value) for name, value in params.items()}
+            grads["w_out"] = grad_w_out
+            return grads, state, {}
+        _, grads = self._oracle.value_grad(params, sample)
+        return {name: (grads[name] if name in self.trained else jnp.zeros_like(grads[name])) for name in grads}, \
+            state, {}
 
 
 # =====================================================================================================================
@@ -178,7 +215,7 @@ class JacobianMask:
 
 @dataclass
 class JacobianSurrogate:
-    """Replacements for the true maps: map type -> function with the same arguments as the map in this module
+    """Replacements for the true maps: map type -> function with the same arguments as the map in py
     (e.g. {"out_to_in": lambda b_out, gap: ...}). Types not given use the true map."""
     maps: dict = field(default_factory=dict)
 
@@ -357,79 +394,35 @@ class Trace:
         check_template("Trace", "immediate", self.immediate, ("alpha_i",))
 
 
-@dataclass
 class Teacher:
-    """The teacher's settings (it runs inside the trainer's phased algorithm, Trainer._train_with_teacher).
+    """A teacher: off (rule.teacher = None) or one of the objects in teachers.py. With a teacher the trainer runs
+    the phased algorithm (Trainer._train_with_teacher): the trials are split into n_corrections phases; in each
+    phase the teacher first runs the phase's trials with the exact gradient (on its own network, or on a copy of the
+    student's if on_student_copy) and corrects the rule's state, then the student runs the same trials.
 
-    corrects        which parts it sets: "c" (B) and/or "A" (alpha, through Sensitivity.fit_alpha)
-    n_corrections   P, the number of phases
-    branch_trials   R, trials per phase at which its clean run branches (branch_fraction > 0: that fraction)
-    copies          M, perturbed copies per branch point;  sigma: noise on b at every arrival
-    pick            "draw": B_i ~ N(mean_i, se_i^2); "mean": B_i = mean_i
-    average, trim   "mean", "median" or "trimmed" (with trim): the location of the samples and its standard error
-    rescale         rescale the drawn B to |B(0)|
-    hidden          hidden rows of B: "credit" (samples (dL/dt_Xk) / l(t_Xk), exact credit) or "random" (keep B)
-    ell_min         spikes with |l| < ell_min max|l| are left out of the credit samples
-    on_student_copy start every phase from a copy of the student ("+copy") instead of the teacher's own network
+    init_state(trainer)                                         the teacher's own state (its params, optimizer state)
+    run_phase(trainer, trial_indices, rule_state, teacher_state, rng) -> (rule_state, teacher_state, info)
     """
-    corrects: tuple = ("c",)
-    n_corrections: int = 5
-    branch_trials: int = 3
-    branch_fraction: float = 0.0
-    copies: int = 16
-    sigma: float = 0.05
-    pick: str = "draw"
-    average: str = "trimmed"
-    trim: float = 0.1
-    rescale: bool = False
-    hidden: str = "credit"
-    ell_min: float = 0.05
-    on_student_copy: bool = False
+    n_corrections = 5
+    on_student_copy = False
+    label = "teacher"
 
-    def branch_count(self, phase_length):
-        if self.branch_fraction > 0:
-            return min(phase_length, max(1, int(round(self.branch_fraction * phase_length))))
-        return min(phase_length, self.branch_trials)
+    def init_state(self, trainer):
+        return dict(params=trainer.params, optimizer_state=trainer.optimizer.init(trainer.params))
 
-    def location_spread(self, samples):
-        """Mean (or median, or trimmed mean) of 1-d samples and its standard error."""
-        samples = np.asarray(samples, float)
-        if self.average == "mean":
-            return samples.mean(), samples.std() / np.sqrt(len(samples))
-        if self.average == "median":
-            q1, median, q3 = np.quantile(samples, [0.25, 0.5, 0.75])
-            return median, 1.2533 * (q3 - q1) / 1.349 / np.sqrt(len(samples))
-        low, high = np.quantile(samples, [self.trim, 1 - self.trim])
-        kept = samples[(samples >= low) & (samples <= high)]
-        kept = samples if len(kept) == 0 else kept
-        return kept.mean(), kept.std() / np.sqrt(len(kept))
-
-    def draw_B(self, samples, B_old, b_norm, rng, channel=0):
-        """samples: neuron -> 1-d samples from the phase (read-outs: the branches' W_out; hidden: credit ratios).
-        Returns the new B (only column `channel` changes) and (mean, se) per neuron."""
-        B_new = np.asarray(B_old, float).copy()
-        mean, spread = np.full(len(B_new), np.nan), np.full(len(B_new), np.nan)
-        for neuron, values in samples.items():
-            if len(values) >= 2:
-                mean[neuron], spread[neuron] = self.location_spread(values)
-                draw = rng.normal(mean[neuron], spread[neuron]) if self.pick == "draw" else mean[neuron]
-                B_new[neuron, channel] = draw
-        if self.rescale:
-            B_new = B_new / max(np.linalg.norm(B_new), 1e-30) * b_norm
-        return jnp.asarray(B_new), (mean, spread)
-
-    def run_phase(self, trainer, phase, teacher_state):
-        """The teacher's trials of one phase with the branches; returns the samples for draw_B (and the gap samples
-        for fit_alpha). Still to write: the teacher part of qif_bench.train."""
+    def run_phase(self, trainer, trial_indices, rule_state, teacher_state, rng):
         raise NotImplementedError
 
 
 @dataclass
 class SpatiallyLocalRule(LearningRule):
-    """A neurally local rule, assembled from the four templates. The event loop (gradient) is written once.
+    """A neurally local rule, assembled from the templates. The event loop (gradient) is written once.
 
-    name, c_update (LearningSignal), A_update (Sensitivity), B_update (Trace), teacher (Teacher or None),
+    name, c_update (LearningSignal), A_update (Sensitivity), B_update (Trace), teacher (a Teacher object or None),
     seed (for B(0) and alpha(0))
+
+    The rule's state: B (N, n_out), alpha (2, N), and, once a fitting teacher has run, fit = the coefficients of
+    the fitted non-local part (see teachers.FittingTeacher).
     """
     name: str = "local"
     c_update: LearningSignal = None          # required (checked in __post_init__)
@@ -445,6 +438,7 @@ class SpatiallyLocalRule(LearningRule):
                                 f"{type(getattr(self, part)).__name__}")
         if self.teacher is not None and not isinstance(self.teacher, Teacher):
             raise TypeError(f"SpatiallyLocalRule.teacher must be a Teacher object or None, got {type(self.teacher)}")
+        self._cores = {}
 
     @property
     def algorithm(self):
@@ -511,25 +505,74 @@ class SpatiallyLocalRule(LearningRule):
         response_slope = jax.vmap(jax.jacfwd(lambda t: net.unit_response(t, read_at)))(events[0])  # (K, n_read)
         return response_slope @ jnp.asarray(dloss_dy).T
 
-    def gradient(self, net, params, sample, y, events, dloss_dy, state):
-        """grad w_ij = sum over outputs k of i of sum_o c_io l_o(t_k) s_k(ij); W_out by its exact gradient."""
+    def pieces(self, net, params, events, read_at, dloss_dy, state):
+        """Everything the update is built from, per event k: s (K, n_sources) the time row of the firing neuron,
+        weight (K,) its local learning signal sum_o c_io l_o(t_k), order (K,) the spike's index d among its
+        neuron's spikes (-1 if no spike), direct (K,) the direct credit dL/dt_k of a read-out spike
+        (sum_o W_out,o l_o(t_k); 0 otherwise), and l (K, n_out)."""
         times, is_input, neuron, _ = events
-        n_neurons, n_channels = net.n_neurons, net.n_input_channels
-        s = self.traces(net, params["x0"], events, state["alpha"])                                 # (K, N + C)
-        ell = self.learning_signals(net, events, sample.read_at, dloss_dy)           # (K, n_out)
-        is_readout = jnp.asarray(net.readout_column) >= 0
-        c = self.c_update.factor(state["B"], params["w_out"], jnp.asarray(net.readout_column), is_readout)
+        s = self.traces(net, params["x0"], events, state["alpha"])
+        ell = self.learning_signals(net, events, read_at, dloss_dy)
+        readout_column = jnp.asarray(net.readout_column)
+        is_readout = readout_column >= 0
+        c = self.c_update.factor(state["B"], params["w_out"], readout_column, is_readout)
         spike = (neuron >= 0) & ~is_input
         firing = jnp.where(spike, neuron, 0)
-        weight = jnp.where(spike, jnp.sum(c[firing] * ell, -1), 0.0)                # (K,)
-        rows = jnp.zeros((n_neurons, n_neurons + n_channels)).at[firing].add(weight[:, None] * s)
-        grad_w_out = jax.grad(lambda w: jnp.sum(jnp.asarray(dloss_dy) *
-                                                net.output(dict(params, w_out=w), events, sample.read_at)))(
-            params["w_out"])
-        grads = dict(weights_net=rows[:, :n_neurons] * net.connection_mask,
-                     weights_in=rows[:, n_neurons:] * net.input_mask,
-                     w_out=grad_w_out, x0=jnp.zeros_like(params["x0"]))
-        return grads, state, dict(s=s, ell=ell)
+        weight = jnp.where(spike, jnp.sum(c[firing] * ell, -1), 0.0)
+        own_out = params["w_out"][:, jnp.maximum(readout_column[firing], 0)].T                  # (K, n_out)
+        direct = jnp.where(spike & is_readout[firing], jnp.sum(own_out * ell, -1), 0.0)
+        one_hot = (neuron[:, None] == jnp.arange(net.n_neurons)[None]) & spike[:, None]
+        before = jnp.cumsum(one_hot, 0) - one_hot
+        order = jnp.where(spike, before[jnp.arange(len(neuron)), firing], -1)
+        return dict(s=s, weight=weight, order=order, direct=direct, ell=ell, firing=firing, spike=spike)
+
+    def fitted_terms(self, net, pieces, fit):
+        """The fitted non-local part (FittingTeacher), per event: (K,) extra credit kappa_k = sum_{m,c}
+        theta_C[i, d, m, c] DL[m, c] and (K, n_sources) the mixed trace weight_k (theta_A[i, d] s_k), for the d-th
+        spike (d < n_max) of neuron i. DL[m, c] = the direct credit of read-out m's c-th spike in this trial."""
+        theta_C, theta_A = fit["theta_C"], fit["theta_A"]
+        n_max = theta_C.shape[1]
+        readout_column = jnp.asarray(net.readout_column)
+        firing, order, spike = pieces["firing"], pieces["order"], pieces["spike"]
+        is_readout_spike = spike & (readout_column[firing] >= 0)
+        inside = spike & (order >= 0) & (order < n_max)
+        row = jnp.where(is_readout_spike & inside, readout_column[firing], theta_C.shape[2])
+        DL = jnp.zeros((theta_C.shape[2] + 1, n_max)).at[row, jnp.clip(order, 0, n_max - 1)].add(
+            jnp.where(is_readout_spike & inside, pieces["direct"], 0.0))[:-1]               # (n_readout, n_max)
+        d = jnp.clip(order, 0, n_max - 1)
+        kappa = jnp.where(inside, jnp.einsum("kmc,mc->k", theta_C[firing, d], DL), 0.0)
+        mixed = jnp.where(inside[:, None], pieces["weight"][:, None] *
+                          jnp.einsum("kpq,kq->kp", theta_A[firing, d], pieces["s"]), 0.0)
+        return kappa, mixed
+
+    def _core(self, net):
+        key = id(net)
+        if key not in self._cores:
+            def core(params, events, read_at, dloss_dy, state):
+                pieces = self.pieces(net, params, events, read_at, dloss_dy, state)
+                per_event = pieces["weight"][:, None] * pieces["s"]
+                if "fit" in state:
+                    kappa, mixed = self.fitted_terms(net, pieces, state["fit"])
+                    per_event = per_event + kappa[:, None] * pieces["s"] + mixed
+                n_neurons = net.n_neurons
+                rows = jnp.zeros((n_neurons, per_event.shape[1])).at[pieces["firing"]].add(
+                    jnp.where(pieces["spike"][:, None], per_event, 0.0))
+                grad_w_out = jax.grad(lambda w: jnp.sum(jnp.asarray(dloss_dy) *
+                                                        net.output(dict(params, w_out=w), events, read_at)))(
+                    params["w_out"])
+                grads = dict(weights_net=rows[:, :n_neurons] * net.connection_mask,
+                             weights_in=rows[:, n_neurons:] * net.input_mask,
+                             w_out=grad_w_out, x0=jnp.zeros_like(params["x0"]))
+                return grads, pieces
+            self._cores[key] = jax.jit(core)
+        return self._cores[key]
+
+    def gradient(self, net, params, sample, y, events, dloss_dy, state):
+        """grad w_ij = sum over outputs k of i of (c_i l(t_k) + kappa_k) s_k(ij) + the fitted trace mixing (when a
+        fitting teacher has set state["fit"]); W_out by its exact gradient."""
+        rule_state = {key: value for key, value in state.items() if key in ("B", "alpha", "fit")}
+        grads, pieces = self._core(net)(params, events, jnp.asarray(sample.read_at), dloss_dy, rule_state)
+        return grads, state, pieces
 
 
 # ---- RFLO templates and presets ----
@@ -553,6 +596,11 @@ W_OUT_ON_READOUTS = LearningSignal(
     name="Wout", init_B=random_B,
     factor=lambda B, w_out, readout_column, is_readout: jnp.where(
         is_readout[:, None], w_out[:, jnp.maximum(readout_column, 0)].T, B))
+
+READOUT_CREDIT = LearningSignal(
+    name="readoutCredit", init_B=random_B,
+    factor=lambda B, w_out, readout_column, is_readout: jnp.where(
+        is_readout[:, None], w_out[:, jnp.maximum(readout_column, 0)].T, 0.0))
 
 READOUTS_ONLY = LearningSignal(
     name="targetsOnly", init_B=random_B,
@@ -661,6 +709,8 @@ EXACT_OWN = Sensitivity(
                   out_to_out=lambda x_i, gap, alpha_i: J_out_to_out(x_i[1])),
     readout=exact_readout, alpha_range=((0.0, 0.3), (0.0, 0.3)), tie_alpha=True)
 
+EXACT_OWN_FROZEN = replace(EXACT_OWN, name="exact_own_frozen", alpha_range=((0.0, 0.0), (0.0, 0.0)))
+
 
 # =====================================================================================================================
 # B_update
@@ -686,17 +736,44 @@ SIGNALS = dict(B=RANDOM_FEEDBACK, W_out_targets=W_OUT_ON_READOUTS, targets_only=
 
 
 def rflo(jacobian="murray", B="random", P=0, signal="B", copy=False, seed=0, **teacher_settings):
-    """A SpatiallyLocalRule under the bench's name RFLO_<source>_<P>@<jacobian>, e.g. rflo("e", "teacher", 5) =
-    RFLO_teachB_5@e, rflo("murray", "teacher", 5, copy=True) = RFLO_teachB+copy_5@murray."""
+    """A SpatiallyLocalRule under the bench's name RFLO_<source>_<P>@<jacobian>:
+        B = "random"    no teacher                              RFLO_randB_0@murray
+        B = "teacher"   PerturbationTeacher, P phases           RFLO_teachB_5@murray  (copy=True: teachB+copy)
+        B = "fit"       FittingTeacher (H1), P phases           RFLO_fitH1_5@murray
+    teacher_settings go to the teacher, e.g. rflo("murray", "teacher", 5, copies=8, sigma=0.1)."""
     sensitivity, trace = MAPS[jacobian]
+    from .teachers import FittingTeacher, PerturbationTeacher
+
+    teachers = dict(random=None, teacher=PerturbationTeacher, fit=FittingTeacher)
+    if B not in teachers:
+        raise ValueError(f"B must be one of {tuple(teachers)}, got {B!r}")
     teacher = None
-    if B == "teacher":
-        teacher = Teacher(n_corrections=P, on_student_copy=copy, **teacher_settings)
-    source = "randB" if teacher is None else "teachB" + ("+copy" if copy else "")
+    if teachers[B] is not None:
+        teacher = teachers[B](n_corrections=P, on_student_copy=copy, **teacher_settings)
+    source = "randB" if teacher is None else teacher.label
     if signal != "B":
         source += "+" + SIGNALS[signal].name
     return SpatiallyLocalRule(name=f"RFLO_{source}_{P if teacher else 0}@{jacobian}", c_update=SIGNALS[signal],
                               A_update=sensitivity, B_update=trace, teacher=teacher, seed=seed)
+
+
+def h1(record_every=10, seed=0, **fit_settings):
+    """H1 (local_rules/rules.py "fitted"): local signal = the read-out's own direct credit, frozen-surround traces,
+    and the non-local part fitted once (FittingTeacher, one phase) on an exact run of the same trials."""
+    from .teachers import FittingTeacher
+
+    teacher = FittingTeacher(n_corrections=1, record_every=record_every, **fit_settings)
+    return SpatiallyLocalRule(name="H1", c_update=READOUT_CREDIT, A_update=EXACT_OWN_FROZEN, B_update=PLAIN_TRACE,
+                              teacher=teacher, seed=seed)
+
+
+def eprop(feedback="random", seed=0):
+    """e-prop: exact own-neuron eligibility (a = 0, cross maps zero) times random or symmetric feedback."""
+    signals = dict(random=RANDOM_FEEDBACK, symmetric=READOUT_CREDIT)
+    if feedback not in signals:
+        raise ValueError(f"feedback must be one of {tuple(signals)}, got {feedback!r}")
+    return SpatiallyLocalRule(name=f"eprop_{feedback}", c_update=signals[feedback], A_update=EXACT_OWN_FROZEN,
+                              B_update=PLAIN_TRACE, seed=seed)
 
 
 def bench_rules():

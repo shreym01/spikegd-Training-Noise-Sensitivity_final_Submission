@@ -287,7 +287,7 @@ def load_recordings(n_inputs):
     parts = []
     for k in range(n_inputs):
         if not recording_path(k).exists():
-            raise FileNotFoundError(f"{recording_path(k)} is missing. Run the paper record command first.")
+            raise FileNotFoundError(f"{recording_path(k)} is missing. Run Record exact-gradient runs in the notebook.")
         parts.append(dict(np.load(recording_path(k))))
     return {key: np.concatenate([d[key] for d in parts]) for key in ("DL", "EL", "EH", "G", "trial")}
 

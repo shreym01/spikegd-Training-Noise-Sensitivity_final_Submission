@@ -1599,7 +1599,7 @@ def _run_gradient_checks(output_path: str | Path | None) -> list[dict]:
         f"{n_ok} of {len(records)} checks pass, "
         f"{n_err} reproduce a known erratum in the paper, "
         f"{n_fail} unexplained failures ({dt:.0f} s).",
-        "Run `python -m experiments.capacity_bound.capacity_bound check --full` to reproduce.",
+        "Set `RUN_FULL_VALIDATION = True` in the capacity-bound notebook to reproduce.",
         "",
         (
             "References: **MPFD** = derivative of the paper's value "
