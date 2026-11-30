@@ -45,7 +45,8 @@ import numpy as np  # noqa: E402
 jax.config.update("jax_enable_x64", True)
 
 from spikegd.QIF_test_bench.training import LOSSES  # noqa: E402
-from spikegd.QIF_test_bench.tester import Tester, save_run_archive  # noqa: E402
+from spikegd.QIF_test_bench.tester import Tester  # noqa: E402
+from experiments.QIF_test_bench.results import RunResults, as_results, mean_and_sd  # noqa: E402
 
 N_INPUTS = 10          # the Tester's test inputs at sigma = SIGMA
 SIGMA = 0.05
@@ -58,11 +59,8 @@ def bench_module(name):
 
 def jobs(bench, out):
     """Every finished main run of the bench."""
-    found = []
-    for job in bench.jobs():
-        if bench.run_path(out, job).exists():
-            found.append(job)
-    return found
+    results = as_results(out)
+    return [job for job in bench.jobs() if bench.run_path("", job) in results]
 
 
 def curvature_path(bench, out, job):
@@ -156,12 +154,28 @@ def matched_checkpoint(exact_data, target):
 
 def run_job(job, out, bench_name="ratio"):
     bench = bench_module(bench_name)
-    path = curvature_path(bench, out, job)
-    if path.exists():
+    results = RunResults(out)
+    key = curvature_path(bench, "", job)
+    if key in results:
         print(f"{job}: done already")
         return
+    results.save(key, compute_job(job, bench_name, *job_inputs(bench, results, job)))
+
+
+def job_inputs(bench, results, job):
+    """Read just the weights, losses and settings needed by a curvature job."""
+    fields = ("settings", "losses", "trials", "weights/weights_net", "weights/weights_in", "weights/w_out")
+    data = results.get(bench.run_path("", job), fields)
+    if data is None:
+        raise ValueError(f"Missing main run {job}. Run the corresponding training job first.")
+    name, axis, seed = job.split("|")
+    exact_data = None if name == "exact" else results.get(bench.run_path("", f"exact|{axis}|{seed}"), fields)
+    return data, exact_data
+
+
+def compute_job(job, bench_name, data, exact_data):
+    bench = bench_module(bench_name)
     start = time.time()
-    data = np.load(bench.run_path(out, job))
     K = int(json.loads(str(data["settings"]))["K"])
     net, params, task, samples = rebuild(bench, job, data)
     each, losses, finite, n_recurrent, theta = hessians(net, params, task, samples, K)
@@ -170,10 +184,8 @@ def run_job(job, out, bench_name="ratio"):
     stats = summary(each, finite, n_recurrent)
     if stats:
         arrays.update(stats)
-    name, axis, seed = job.split("|")
-    exact_run = bench.run_path(out, f"exact|{axis}|{seed}")
-    if name != "exact" and exact_run.exists():
-        exact_data = np.load(exact_run)
+    if exact_data is not None:
+        _, axis, seed = job.split("|")
         index, trial, matched_loss = matched_checkpoint(exact_data, arrays["final_train_loss"])
         net, params, task, samples = rebuild(bench, f"exact|{axis}|{seed}", exact_data, checkpoint=index)
         each, _, finite_matched, n_recurrent, _ = hessians(net, params, task, samples, K)
@@ -182,8 +194,7 @@ def run_job(job, out, bench_name="ratio"):
         if matched:
             arrays.update(lambda_max_matched=matched["lambda_max"], lambda_max_rec_matched=matched["lambda_max_rec"],
                           trace_matched=matched["trace"], n_negative_matched=matched["n_negative"])
-    path.parent.mkdir(parents=True, exist_ok=True)
-    save_run_archive(path, **arrays, settings=np.array(json.dumps(dict(job=job, sigma=SIGMA, n_inputs=N_INPUTS))))
+    arrays["settings"] = np.array(json.dumps(dict(job=job, sigma=SIGMA, n_inputs=N_INPUTS)))
     line = f"{job}: "
     if stats:
         line += (f"lambda_max {arrays['lambda_max']:.4g} (recurrent {arrays['lambda_max_rec']:.4g}), trace "
@@ -195,14 +206,14 @@ def run_job(job, out, bench_name="ratio"):
         line += (f" | exact at trial {arrays['matched_trial']} (loss {arrays['matched_loss']:.4f}): lambda_max "
                  f"{arrays['lambda_max_matched']:.4g}")
     print(line + f"  ({time.time() - start:.0f}s)", flush=True)
+    return arrays
 
 
 def summarize(bench, out):
     """curvature_table.csv: per rule and axis value, mean over seeds of lambda_max (full and recurrent), the ratio
     to exact's lambda_max at the same axis value and seed, the generalization measures from the main run's tests,
     and (printed) the rank correlation over all runs between sharpness and test loss."""
-    import warnings
-    warnings.filterwarnings("ignore", category=RuntimeWarning)
+    results = as_results(out)
     axis_values = bench.RATIOS if bench.__name__.endswith(".ratio_bench") else bench.N_VALUES
     rows, points = [], []
     for name in bench.rules():
@@ -210,12 +221,12 @@ def summarize(bench, out):
             entries = []
             for seed in bench.SEEDS:
                 job = f"{name}|{axis:g}|{seed}"
-                here, run = curvature_path(bench, out, job), bench.run_path(out, job)
-                reference = curvature_path(bench, out, f"exact|{axis:g}|{seed}")
-                if not (here.exists() and run.exists()):
+                curve = results.get(curvature_path(bench, "", job))
+                if curve is None or "lambda_max" not in curve:
                     continue
-                curve, main = np.load(here), np.load(run)
-                if "lambda_max" not in curve:
+                main = results.get(bench.run_path("", job),
+                                   ("losses", "test/after/0.05/loss", "test/after/0.25/loss", "test/after/1/loss"))
+                if main is None:
                     continue
                 losses = main["losses"]
                 train = float(np.mean(losses[-max(1, len(losses) // 40):]))
@@ -227,28 +238,23 @@ def summarize(bench, out):
                 entry["over_exact"] = np.nan
                 entry["over_matched"] = (entry["lambda_max"] / float(curve["lambda_max_matched"])
                                          if "lambda_max_matched" in curve else np.nan)
-                if reference.exists():
-                    exact = np.load(reference)
-                    if "lambda_max" in exact:
-                        entry["over_exact"] = entry["lambda_max"] / float(exact["lambda_max"])
-                        entry["over_exact_rec"] = entry["lambda_max_rec"] / float(exact["lambda_max_rec"])
+                reference = curvature_path(bench, "", f"exact|{axis:g}|{seed}")
+                exact = results.get(reference, ("lambda_max", "lambda_max_rec"))
+                if exact is not None and "lambda_max" in exact:
+                    entry["over_exact"] = entry["lambda_max"] / float(exact["lambda_max"])
+                    entry["over_exact_rec"] = entry["lambda_max_rec"] / float(exact["lambda_max_rec"])
                 entries.append(entry)
                 points.append((name, axis, entry))
             if entries:
                 row = dict(rule=name, axis=axis, n_seeds=len(entries))
                 for key in entries[0]:
-                    numbers = np.array([entry.get(key, np.nan) for entry in entries], float)
-                    row[key], row[key + "_sd"] = np.nanmean(numbers), np.nanstd(numbers)
+                    row[key], row[key + "_sd"] = mean_and_sd([entry.get(key, np.nan) for entry in entries])
                 rows.append(row)
     if not rows:
         print("no finished curvature runs")
-        return
-    keys = list(dict.fromkeys(key for row in rows for key in row))
-    with open(Path(out) / "curvature_table.csv", "w") as handle:
-        handle.write(",".join(keys) + "\n")
-        for row in rows:
-            handle.write(",".join(str(row.get(key, "")) for key in keys) + "\n")
-    print(f"{len(rows)} (rule, axis) cells -> {Path(out) / 'curvature_table.csv'}")
+        return rows
+    results.write_table("curvature_table.csv", rows)
+    print(f"{len(rows)} (rule, axis) cells")
     for key, title in (("over_exact", "lambda_max / exact's final lambda_max (same axis value and seed)"),
                        ("over_matched", "lambda_max / exact's lambda_max at the same training loss (same seed)")):
         print(f"\n{title}, mean over seeds")
@@ -268,6 +274,7 @@ def summarize(bench, out):
         if ok.sum() > 3:
             print(f"Spearman rank correlation over {ok.sum()} runs: lambda_max / exact vs {key} / exact = "
                   f"{spearman(sharp[ok], relative[ok]):+.2f}")
+    return rows
 
 
 def spearman(first, second):

@@ -38,6 +38,8 @@ from spikegd.QIF_test_bench.training import ExactGradientAt, RuleGradient, Weigh
 from spikegd.QIF_test_bench.network import Background, InputChannels, NetConfig, SelfConnections, WeightInit, build_net  # noqa: E402
 from experiments.QIF_test_bench.ratio_bench import (BACKGROUND_RATE, BACKGROUND_WEIGHT, CHECKPOINT_EVERY, FREE_SIGNS, N_CYCLES,  # noqa: E402
                          N_TEST, SEEDS, TEST_JITTERS, TRAIN_JITTER, W_OUT0, cosine, rules)
+from experiments.QIF_test_bench.ratio_transfer import final_loss, supervised, transfer_inputs  # noqa: E402
+from experiments.QIF_test_bench.results import RunResults, as_results, mean_and_sd  # noqa: E402
 from spikegd.QIF_test_bench.tester import TRANSFER_CASES, TRANSFER_LEVELS, Tester  # noqa: E402
 from spikegd.QIF_test_bench.training import Trainer, TrainerConfig  # noqa: E402
 
@@ -80,13 +82,8 @@ def build(n_neurons, seed):
     return net, params, task
 
 
-def supervised(name):
-    """Rules whose supervision comes from a teacher (and is frozen in the transfer test)."""
-    return "teachB" in name or name == "H1"
-
-
-def train_and_save(job, path, net, params, task, tester, rule, n_neurons, seed, n_trials, extra=None):
-    """Train, test before and after, save (Tester.save) and print one line."""
+def train_and_evaluate(job, net, params, task, tester, rule, n_neurons, seed, n_trials, extra=None):
+    """Train, test before and after, and return the run data."""
     config = TrainerConfig(n_trials=n_trials, checkpoints_across_trials=max(1, n_trials // CHECKPOINT_EVERY),
                            seed=seed)
     trainer = Trainer(net, task, rule, config, metrics=[Weights(), RuleGradient(), ExactGradientAt()], params=params)
@@ -95,18 +92,19 @@ def train_and_save(job, path, net, params, task, tester, rule, n_neurons, seed, 
     record = trainer.train()
     after = tester.evaluate(trainer, trainer.params)
     seconds = time.time() - start
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tester.save(path, trainer, record, dict(before=before, after=after),
-                extra=dict(job=job, N=n_neurons, ratio=N_READOUT / n_neurons, seed=seed, n_readout=N_READOUT,
-                           seconds=seconds, **(extra or {}),
-                           net=dict(N=n_neurons, background_rate=BACKGROUND_RATE, background_weight=BACKGROUND_WEIGHT,
-                                    w_out0=W_OUT0, n_cycles=N_CYCLES, free_signs=FREE_SIGNS)))
+    data = tester.run_data(trainer, record, dict(before=before, after=after),
+                           extra=dict(job=job, N=n_neurons, ratio=N_READOUT / n_neurons, seed=seed,
+                                      n_readout=N_READOUT, seconds=seconds, **(extra or {}),
+                                      net=dict(N=n_neurons, background_rate=BACKGROUND_RATE,
+                                               background_weight=BACKGROUND_WEIGHT, w_out0=W_OUT0, n_cycles=N_CYCLES,
+                                               free_signs=FREE_SIGNS)))
     tail = max(1, n_trials // 40)
     sigma = f"{TEST_JITTERS[0]:g}"
     print(f"{job}: loss {record.losses[0]:.4f} (trial 0), {np.mean(record.losses[:tail]):.4f} -> "
           f"{np.mean(record.losses[-tail:]):.4f} (first / last {tail}), test (sigma {sigma}) "
           f"{np.mean(after[sigma]['loss']):.4f}, order {np.mean(after[sigma]['order_score']):.2f}  ({seconds:.0f}s)",
           flush=True)
+    return data
 
 
 def make_tester(seed):
@@ -114,16 +112,21 @@ def make_tester(seed):
 
 
 def run_job(job, out, n_trials):
-    name, n_neurons, seed = job.split("|")
-    n_neurons, seed = int(n_neurons), int(seed)
-    path = run_path(out, job)
-    if path.exists():
+    results = RunResults(out)
+    key = run_path("", job)
+    if key in results:
         print(f"{job}: done already")
         return
+    results.save(key, compute_job(job, n_trials))
+
+
+def compute_job(job, n_trials):
+    name, n_neurons, seed = job.split("|")
+    n_neurons, seed = int(n_neurons), int(seed)
     net, params, task = build(n_neurons, seed)
     tester = make_tester(seed)
     task = tester.wrap(task, net)
-    train_and_save(job, path, net, params, task, tester, rules()[name](seed), n_neurons, seed, n_trials)
+    return train_and_evaluate(job, net, params, task, tester, rules()[name](seed), n_neurons, seed, n_trials)
 
 
 # ---- transfer test ----
@@ -142,44 +145,44 @@ def transfer_path(out, job):
 
 
 def run_transfer(job, out, n_trials):
-    case, level, name, n_neurons, seed = job.split("|")
-    level, n_neurons, seed = float(level), int(n_neurons), int(seed)
-    path = transfer_path(out, job)
-    if path.exists():
+    results = RunResults(out)
+    key = transfer_path("", job)
+    if key in results:
         print(f"{job}: done already")
         return
+    results.save(key, compute_transfer(job, n_trials, *transfer_inputs(results, run_path, job)))
+
+
+def compute_transfer(job, n_trials, supervision, source):
+    case, level, name, n_neurons, seed = job.split("|")
+    level, n_neurons, seed = float(level), int(n_neurons), int(seed)
     net, params, task = build(n_neurons, seed)
     tester = make_tester(seed)
     task = tester.wrap(task, net)
     params = tester.transfer(task, net, params, case, level)
     rule = rules()[name](seed)
-    source = None
-    if supervised(name):
-        source = run_path(out, f"{name}|{n_neurons}|{seed}")
-        if not source.exists():
-            raise SystemExit(f"{job}: the main run {source} is missing; run the main bench first")
-        rule = tester.frozen(rule, Tester.load_supervision(source))
-    train_and_save(job, path, net, params, task, tester, rule, n_neurons, seed, n_trials,
-                   extra=dict(transfer=dict(case=case, level=level, mode=tester.transfer_mode,
-                                            source=str(source) if source else None)))
+    if supervision is not None:
+        rule = tester.frozen(rule, supervision)
+    return train_and_evaluate(
+        job, net, params, task, tester, rule, n_neurons, seed, n_trials,
+        extra=dict(transfer=dict(case=case, level=level, mode=tester.transfer_mode, source=source)),
+    )
 
 
 def summarize(out):
     """table.csv per rule and N: mean and sd over seeds of the loss at trial 0, the final train loss (mean of the
     last 2.5% of trials), final / trial 0, the test loss and order score at every test sigma, and the median cosine of
     the recurrent update with the exact gradient. Also summary.png against the read-out ratio k / N."""
-    import warnings
-    warnings.filterwarnings("ignore", category=RuntimeWarning)
+    results = as_results(out)
     rows, missing = [], 0
     for name in rules():
         for n_neurons in N_VALUES:
             values = []
             for seed in SEEDS:
-                path = run_path(out, f"{name}|{n_neurons}|{seed}")
-                if not path.exists():
+                data = results.get(run_path("", f"{name}|{n_neurons}|{seed}"))
+                if data is None:
                     missing += 1
                     continue
-                data = np.load(path)
                 losses = data["losses"]
                 final = np.mean(losses[-max(1, len(losses) // 40):])
                 entry = dict(initial=losses[0], train=final, relative=final / losses[0])
@@ -194,18 +197,13 @@ def summarize(out):
             if values:
                 row = dict(rule=name, N=n_neurons, ratio=N_READOUT / n_neurons, n_seeds=len(values))
                 for key in values[0]:
-                    numbers = np.array([value[key] for value in values], float)
-                    row[key], row[key + "_sd"] = np.nanmean(numbers), np.nanstd(numbers)
+                    row[key], row[key + "_sd"] = mean_and_sd([value[key] for value in values])
                 rows.append(row)
     if not rows:
         print("no finished runs")
-        return
-    keys = list(rows[0])
-    with open(Path(out) / "table.csv", "w") as handle:
-        handle.write(",".join(keys) + "\n")
-        for row in rows:
-            handle.write(",".join(str(row.get(key, "")) for key in keys) + "\n")
-    print(f"{len(rows)} (rule, N) cells, {missing} runs missing -> {Path(out) / 'table.csv'}")
+        return rows, None
+    results.write_table("table.csv", rows)
+    print(f"{len(rows)} (rule, N) cells, {missing} runs missing")
     sigma = f"{TEST_JITTERS[0]:g}"
     print(f"{'rule':28s} " + " ".join(f"{f'N={n} ({N_READOUT / n:.2g})':>14s}" for n in N_VALUES))
     for name in rules():
@@ -216,7 +214,7 @@ def summarize(out):
     try:
         from matplotlib.figure import Figure
     except ImportError:
-        return
+        return rows, None
     figure = Figure(figsize=(15, 4.5))
     axes = figure.subplots(1, 3)
     for name in rules():
@@ -233,19 +231,15 @@ def summarize(out):
     axes[1].set_yscale("log")
     axes[2].legend(fontsize=6)
     figure.tight_layout()
-    figure.savefig(Path(out) / "summary.png", dpi=150)
-
-
-def final_loss(path):
-    losses = np.load(path)["losses"]
-    return np.mean(losses[-max(1, len(losses) // 40):])
+    if results.directory is not None:
+        figure.savefig(results.directory / "summary.png", dpi=150)
+    return rows, figure
 
 
 def summarize_transfer(out):
     """transfer_table.csv: per condition, rule and N, the mean over seeds of the final train loss, the same rule's
     final loss in its main run (no transfer), their ratio, and the ratio to exact under the same condition."""
-    import warnings
-    warnings.filterwarnings("ignore", category=RuntimeWarning)
+    results = as_results(out)
     rows = []
     for case, levels in TRANSFER.items():
         for level in levels:
@@ -253,34 +247,35 @@ def summarize_transfer(out):
                 for n_neurons in N_VALUES:
                     moved, home, reference = [], [], []
                     for seed in TRANSFER_SEEDS:
-                        here = transfer_path(out, f"{case}|{level:g}|{name}|{n_neurons}|{seed}")
-                        main = run_path(out, f"{name}|{n_neurons}|{seed}")
-                        exact = transfer_path(out, f"{case}|{level:g}|exact|{n_neurons}|{seed}")
-                        if here.exists():
+                        here = results.get(transfer_path("", f"{case}|{level:g}|{name}|{n_neurons}|{seed}"),
+                                           ("losses",))
+                        if here is not None:
+                            main = results.get(run_path("", f"{name}|{n_neurons}|{seed}"), ("losses",))
+                            exact = results.get(transfer_path("", f"{case}|{level:g}|exact|{n_neurons}|{seed}"),
+                                                ("losses",))
                             moved.append(final_loss(here))
-                            home.append(final_loss(main) if main.exists() else np.nan)
-                            reference.append(final_loss(exact) if exact.exists() else np.nan)
+                            home.append(final_loss(main))
+                            reference.append(final_loss(exact))
                     if moved:
                         rows.append(dict(case=case, level=level, rule=name, N=n_neurons, n_seeds=len(moved),
-                                         transfer=np.mean(moved), transfer_sd=np.std(moved), main=np.nanmean(home),
-                                         over_main=np.nanmean(np.array(moved) / np.array(home)),
-                                         over_exact=np.nanmean(np.array(moved) / np.array(reference))))
+                                         transfer=np.mean(moved), transfer_sd=np.std(moved), main=mean_and_sd(home)[0],
+                                         over_main=mean_and_sd(np.array(moved) / np.array(home))[0],
+                                         over_exact=mean_and_sd(np.array(moved) / np.array(reference))[0]))
     if not rows:
         print("no finished transfer runs")
-        return
-    keys = list(rows[0])
-    with open(Path(out) / "transfer_table.csv", "w") as handle:
-        handle.write(",".join(keys) + "\n")
-        for row in rows:
-            handle.write(",".join(str(row[key]) for key in keys) + "\n")
-    print(f"{len(rows)} cells -> {Path(out) / 'transfer_table.csv'}")
+        return rows
+    results.write_table("transfer_table.csv", rows)
+    print(f"{len(rows)} cells")
     for case, levels in TRANSFER.items():
         for level in levels:
+            cells_at_level = [row for row in rows if row["case"] == case and row["level"] == level]
+            if not cells_at_level:
+                continue
             print(f"\n{case} {level:g}   cells: final loss under transfer (x the same rule's main run, x exact here)")
             print(f"{'rule':28s} " + " ".join(f"{f'N={n}':>20s}" for n in N_VALUES))
             for name in rules():
-                cells = {row["N"]: row for row in rows
-                         if row["case"] == case and row["level"] == level and row["rule"] == name}
+                cells = {row["N"]: row for row in cells_at_level if row["rule"] == name}
                 line = [f"{cells[n]['transfer']:.3f} ({cells[n]['over_main']:.2f}, {cells[n]['over_exact']:.2f})"
                         if n in cells else "-" for n in N_VALUES]
                 print(f"{name:28s} " + " ".join(f"{cell:>20s}" for cell in line))
+    return rows

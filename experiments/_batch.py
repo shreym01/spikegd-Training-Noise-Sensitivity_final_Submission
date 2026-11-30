@@ -10,13 +10,18 @@ from numbers import Integral
 from time import sleep
 
 
-def _run_job(module, name, args, log):
+def configure_worker():
+    """Set CPU and thread defaults before a worker imports the experiment."""
     os.environ.update(
         JAX_PLATFORMS="cpu", JAX_ENABLE_X64="True",
         XLA_FLAGS="--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1",
         OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
         VECLIB_MAXIMUM_THREADS="1", NUMEXPR_NUM_THREADS="1",
     )
+
+
+def _run_job(module, name, args, log):
+    configure_worker()
     with log.open("w", encoding="utf-8", buffering=1) as stream:
         with redirect_stdout(stream), redirect_stderr(stream):
             try:

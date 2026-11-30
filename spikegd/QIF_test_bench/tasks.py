@@ -7,6 +7,7 @@ Every task produces a Sample and names a loss from training.LOSSES.
 import gzip
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import jax.numpy as jnp
 import numpy as np
@@ -634,7 +635,7 @@ class TimitTask(StandardAnalysisTask):
     the 61 phone labels. See the package README for corpus layout and feature dependencies.
 
     data_root         the TIMIT corpus (folders TRAIN and TEST, any letter case)
-    cache_file        where the features are kept (default: data_root/timit_mfcc39.npz)
+    cache_file        feature cache path (default: data_root/timit_mfcc39.npz); False keeps features in memory
     encoding          "latency" or "rate" (how a feature value in [0, 1] becomes spikes in its frame)
     latency_span      latency: fraction of the frame the spike time ranges over
     max_rate          rate: spikes per unit time for value 1
@@ -644,7 +645,7 @@ class TimitTask(StandardAnalysisTask):
     data_seed         seed of the validation draw and of the rate-coded spikes
     """
     data_root: str = "data/TIMIT"
-    cache_file: str | None = None
+    cache_file: str | Literal[False] | None = None
     encoding: str = "latency"
     latency_span: float = 0.9
     max_rate: float = 20.0
@@ -668,7 +669,9 @@ class TimitTask(StandardAnalysisTask):
         root = Path(self.data_root)
         if not root.is_dir():
             raise FileNotFoundError(f"TimitTask: no folder {root}")
-        cache = Path(self.cache_file) if self.cache_file else root / "timit_mfcc39.npz"
+        cache = None
+        if self.cache_file is not False:
+            cache = Path(self.cache_file) if self.cache_file else root / "timit_mfcc39.npz"
         sentences = split_sentences(root, self.n_validation, self.data_seed)
         features, labels = load_or_compute_features(sentences, cache)
 
@@ -735,18 +738,19 @@ def split_sentences(root, n_validation, seed):
 
 
 def load_or_compute_features(sentences, cache):
-    """{split: list of (n_frames, 39) arrays}, {split: list of (n_frames,) label arrays}, cached in cache (.npz)."""
+    """Features and labels per split, with an optional NPZ cache."""
     keys = {split: [str(path) for path in paths] for split, paths in sentences.items()}
-    if cache.is_file():
-        stored = np.load(cache, allow_pickle=False)
-        if all(np.array_equal(stored[f"{split}_paths"], np.array(paths)) for split, paths in keys.items()):
-            return unpack(stored, list(keys))
+    if cache is not None and cache.is_file():
+        with np.load(cache, allow_pickle=False) as stored:
+            if all(np.array_equal(stored[f"{split}_paths"], np.array(paths)) for split, paths in keys.items()):
+                return unpack(stored, list(keys))
     features, labels = {}, {}
     for split, paths in sentences.items():
         pairs = [sentence_features(path) for path in paths]
         features[split] = [pair[0] for pair in pairs]
         labels[split] = [pair[1] for pair in pairs]
-    pack(cache, keys, features, labels)
+    if cache is not None:
+        pack(cache, keys, features, labels)
     return features, labels
 
 

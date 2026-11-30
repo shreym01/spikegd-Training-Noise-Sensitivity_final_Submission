@@ -3,7 +3,7 @@ hidden), 14 rules, 5 seeds, 10 000 trials, on the cyclic task with slightly jitt
 
 Use the readout-ratio batch cell in QIF_test_bench.ipynb for parallel jobs.
 
-Per job, ratio_results/runs/<rule>__r<ratio>__s<seed>.npz (Tester.save): the loss of every trial, weights, rule
+Each job returns the loss of every trial, weights, rule
 gradient and exact gradient every CHECKPOINT_EVERY trials, the teacher's picked B per phase (perturbation teacher)
 or its fit (H1), the final rule state, and the tests (jittered input and firing order) before and after training.
 """
@@ -30,6 +30,7 @@ from spikegd.QIF_test_bench.network import Background, InputChannels, NetConfig,
 from spikegd.QIF_test_bench.rules import eprop, h1, rflo  # noqa: E402
 from spikegd.QIF_test_bench.tester import Tester  # noqa: E402
 from spikegd.QIF_test_bench.training import Trainer, TrainerConfig  # noqa: E402
+from experiments.QIF_test_bench.results import RunResults, as_results, mean_and_sd  # noqa: E402
 
 # ---- the bench ----
 N_NEURONS = 10
@@ -99,12 +100,17 @@ def build(ratio, seed):
 
 
 def run_job(job, out, n_trials):
-    name, ratio, seed = job.split("|")
-    ratio, seed = float(ratio), int(seed)
-    path = run_path(out, job)
-    if path.exists():
+    results = RunResults(out)
+    key = run_path("", job)
+    if key in results:
         print(f"{job}: done already")
         return
+    results.save(key, compute_job(job, n_trials))
+
+
+def compute_job(job, n_trials):
+    name, ratio, seed = job.split("|")
+    ratio, seed = float(ratio), int(seed)
     net, params, task = build(ratio, seed)
     tester = Tester(train_jitter=TRAIN_JITTER, test_jitters=TEST_JITTERS, n_test=N_TEST, seed=seed)
     task = tester.wrap(task, net)
@@ -117,16 +123,16 @@ def run_job(job, out, n_trials):
     record = trainer.train()
     after = tester.evaluate(trainer, trainer.params)
     seconds = time.time() - start
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tester.save(path, trainer, record, dict(before=before, after=after),
-                extra=dict(job=job, ratio=ratio, seed=seed, n_readout=int(task.k), seconds=seconds,
-                           net=dict(N=N_NEURONS, background_rate=BACKGROUND_RATE,
-                                    background_weight=BACKGROUND_WEIGHT, w_out0=W_OUT0, n_cycles=N_CYCLES,
-                                    free_signs=FREE_SIGNS)))
+    data = tester.run_data(trainer, record, dict(before=before, after=after),
+                           extra=dict(job=job, ratio=ratio, seed=seed, n_readout=int(task.k), seconds=seconds,
+                                      net=dict(N=N_NEURONS, background_rate=BACKGROUND_RATE,
+                                               background_weight=BACKGROUND_WEIGHT, w_out0=W_OUT0,
+                                               n_cycles=N_CYCLES, free_signs=FREE_SIGNS)))
     tail = max(1, n_trials // 40)
     print(f"{job}: train loss {np.mean(record.losses[:tail]):.4f} -> {np.mean(record.losses[-tail:]):.4f}, "
           f"test (sigma {TEST_JITTERS[0]:g}) {np.mean(after[f'{TEST_JITTERS[0]:g}']['loss']):.4f}, "
           f"order {np.mean(after[f'{TEST_JITTERS[0]:g}']['order_score']):.2f}  ({seconds:.0f}s)", flush=True)
+    return data
 
 
 # ---- summary ----
@@ -138,22 +144,20 @@ def cosine(first, second):
 
 
 def summarize(out):
-    """table.csv: per rule and ratio, mean and sd over seeds of the final train loss (mean of the last 2.5% of
+    """Return table rows and a figure. Per rule and ratio, mean and sd over seeds of the final train loss (last 2.5% of
     trials), the test loss and order score at every test sigma, and the median cosine of the recurrent update with
     the exact gradient over training. Also a figure (summary.png) of the final train and test loss against the
     ratio."""
-    import warnings
-    warnings.filterwarnings("ignore", category=RuntimeWarning)
+    results = as_results(out)
     rows, missing = [], 0
     for name in rules():
         for ratio in RATIOS:
             values = []
             for seed in SEEDS:
-                path = run_path(out, f"{name}|{ratio:g}|{seed}")
-                if not path.exists():
+                data = results.get(run_path("", f"{name}|{ratio:g}|{seed}"))
+                if data is None:
                     missing += 1
                     continue
-                data = np.load(path)
                 losses = data["losses"]
                 entry = dict(train=np.mean(losses[-max(1, len(losses) // 40):]))
                 for sigma in ("0",) + tuple(f"{s:g}" for s in TEST_JITTERS):
@@ -167,18 +171,13 @@ def summarize(out):
             if values:
                 row = dict(rule=name, ratio=ratio, n_seeds=len(values))
                 for key in values[0]:
-                    numbers = np.array([value[key] for value in values], float)
-                    row[key], row[key + "_sd"] = np.nanmean(numbers), np.nanstd(numbers)
+                    row[key], row[key + "_sd"] = mean_and_sd([value[key] for value in values])
                 rows.append(row)
     if not rows:
         print("no finished runs")
-        return
-    keys = list(rows[0])
-    with open(Path(out) / "table.csv", "w") as handle:
-        handle.write(",".join(keys) + "\n")
-        for row in rows:
-            handle.write(",".join(str(row.get(key, "")) for key in keys) + "\n")
-    print(f"{len(rows)} (rule, ratio) cells, {missing} runs missing -> {Path(out) / 'table.csv'}")
+        return rows, None
+    results.write_table("table.csv", rows)
+    print(f"{len(rows)} (rule, ratio) cells, {missing} runs missing")
     sigma = f"{TEST_JITTERS[0]:g}"
     print(f"{'rule':28s} " + " ".join(f"{ratio:>13g}" for ratio in RATIOS))
     for name in rules():
@@ -192,7 +191,7 @@ def summarize(out):
     try:
         from matplotlib.figure import Figure
     except ImportError:
-        return
+        return rows, None
     figure = Figure(figsize=(15, 4.5))
     axes = figure.subplots(1, 3)
     for name in rules():
@@ -209,4 +208,6 @@ def summarize(out):
     axes[1].set_yscale("log")
     axes[2].legend(fontsize=6)
     figure.tight_layout()
-    figure.savefig(Path(out) / "summary.png", dpi=150)
+    if results.directory is not None:
+        figure.savefig(results.directory / "summary.png", dpi=150)
+    return rows, figure

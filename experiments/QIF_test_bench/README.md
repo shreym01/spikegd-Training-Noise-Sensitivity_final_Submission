@@ -17,12 +17,13 @@ Use **Run All** in a fresh kernel. The default cyclic run generates its own inpu
 
 ```text
 experiments/QIF_test_bench/
-  QIF_test_bench.ipynb   Demo, inline figures, export, and batch workflows
+  QIF_test_bench.ipynb   Demo, inline figures, optional export, and batch workflows
   bench.py               Demo presets, plots, batch coordination, and Murray comparisons
   ratio_bench.py         Readout-ratio benchmark
   ratio_transfer.py      Transfer experiments for the readout-ratio benchmark
   fixed_k_bench.py       Fixed-k benchmark and transfer experiments
-  curvature.py           Curvature analysis of saved runs
+  curvature.py           Curvature analysis of completed runs
+  results.py             In-memory results and optional disk archives
   README.md
 ```
 
@@ -58,27 +59,29 @@ Set `export_path` to write the network structure and final parameters to an NPZ 
 For MNIST or TIMIT, set `task_options = {"data_root": "/path/to/dataset"}` in the notebook.
 
 - **MNIST** uses `train-images-idx3-ubyte`, `train-labels-idx1-ubyte`, `t10k-images-idx3-ubyte`, and `t10k-labels-idx1-ubyte`, with optional `.gz` compression. Place them in `data_root` or its `MNIST/raw` subfolder. To use the optional TorchVision downloader, install TorchVision and add `"download": True` to `task_options`.
-- **TIMIT** expects `TRAIN` and `TEST` directories containing dialect and speaker subfolders with `.PHN` and `.WAV` files. To compute features, run `python -m pip install soundfile python_speech_features` in the notebook environment. The default feature cache is `timit_mfcc39.npz` under `data_root`. Pass `cache_file` in `task_options` to change the location.
+- **TIMIT** expects `TRAIN` and `TEST` directories containing dialect and speaker subfolders with `.PHN` and `.WAV` files. To compute features, run `python -m pip install soundfile python_speech_features` in the notebook environment. The notebook keeps computed features in memory. Set `cache_file` in `task_options` to a path to reuse features across sessions.
 
 ## Ratio, fixed-k, and transfer benchmarks
 
-The ratio benchmark varies the number of readouts in a 10-neuron network. The fixed-k benchmark uses two readouts and varies the network size. Both compare exact autodiff, a readout-only reservoir, H1, RFLO, and e-prop on the cyclic task. Transfer runs use input jitter or perturbed initial recurrent weights and replay saved supervision for teacher rules. Curvature analysis reads completed main runs.
+The ratio benchmark varies the number of readouts in a 10-neuron network. The fixed-k benchmark uses two readouts and varies the network size. Both compare exact autodiff, a readout-only reservoir, H1, RFLO, and e-prop on the cyclic task. Transfer runs use input jitter or perturbed initial recurrent weights and replay supervision from the corresponding training run for teacher rules. Curvature analyzes completed training runs.
 
-Under **Run batch benchmarks**, open **Batch configuration** and enable the workflows you want. The default **Run All** runs the demo and displays any saved summary figures.
+Under **Run batch benchmarks**, open **Batch configuration** and enable the workflows you want. The default **Run All** runs the short demo.
 
 | Setting | Workflow |
 | --- | --- |
 | `run_ratio` | Train and summarize the ratio benchmark |
-| `run_ratio_transfer` | Run transfer using the ratio run archives |
+| `run_ratio_transfer` | Run transfer using the completed ratio runs |
 | `run_fixed_k` | Train and summarize the fixed-k benchmark |
-| `run_fixed_k_transfer` | Run transfer using the fixed-k run archives |
+| `run_fixed_k_transfer` | Run transfer using the completed fixed-k runs |
 | `run_curvature` | Analyze completed main runs for the benchmark selected by `curvature_bench` |
 
-Each job runs in a separate process using the notebook kernel's Python environment. Set `batch_workers` for parallel runs and `batch_trials` for trials per training job. The filters match text in each job ID. Ratio transfer also accepts a regular expression through `ratio_transfer_pattern`.
+Worker processes use the notebook kernel's Python environment and return their results to it. Set `batch_workers` for parallel runs and `batch_trials` for trials per training job. The filters match text in each job ID. Ratio transfer also accepts a regular expression through `ratio_transfer_pattern`.
 
-Set `ratio_output` and `fixed_k_output` to choose where to save run archives, job lists, logs, and summaries. The defaults are `ratio_results/` and `fixed_k_results/` at the repository root. The **Readout ratio** and **Fixed-k training** cells display their saved `summary.png` inline whenever it is available. Rerunning a batch cell reuses completed archives in its output folder.
+By default, `ratio_results` and `fixed_k_results` hold completed runs in the kernel. Training figures and job messages are displayed inline, and summary rows are available in the notebook variables. Rerunning a batch cell reuses completed runs until you restart the kernel. After changing `batch_trials`, clear the in-memory runs or start a fresh kernel to retrain the same job IDs.
 
-For a short ratio smoke test, set `run_ratio = True`, `batch_workers = 1`, `batch_trials = 10`, and `ratio_filter = "exact|0.3|0"`. Choose a separate `ratio_output` folder for the smoke run.
+For large sweeps or to resume after a restart, set `ratio_output` or `fixed_k_output` to a results directory. That benchmark reads and writes NPZ archives and exports its summary tables and training figure there. Existing results directories can be used directly.
+
+For a short ratio smoke test, set `run_ratio = True`, `batch_workers = 1`, `batch_trials = 10`, and `ratio_filter = "exact|0.3|0"`.
 
 Set `run_murray_comparison = True` in **Murray rule and teacher comparison** to run the six-variant diagnostic.
 

@@ -159,17 +159,19 @@ class Tester:
     def load_supervision(path):
         """The supervision a finished run's rule got: teacher B per phase (and its distribution), the rates alpha,
         H1's fit. None for what the run does not have."""
-        data = np.load(path)
-        keys = set(data.files)
+        with np.load(path, allow_pickle=False) as data:
+            return Tester.supervision(data, path)
+
+    @staticmethod
+    def supervision(data, source="Run"):
+        """Extract the supervision needed for replay from a completed run."""
         fit = None
-        if "rule_state/fit/theta_A" in keys:
+        if "rule_state/fit/theta_A" in data:
             fit = dict(theta_A=data["rule_state/fit/theta_A"], theta_C=data["rule_state/fit/theta_C"])
-        out = dict(B=data["teacher/B"] if "teacher/B" in keys else None,
-                   B_mean=data["teacher/B_mean"] if "teacher/B_mean" in keys else None,
-                   B_se=data["teacher/B_se"] if "teacher/B_se" in keys else None,
-                   alpha=data["rule_state/alpha"] if "rule_state/alpha" in keys else None, fit=fit)
+        out = dict(B=data.get("teacher/B"), B_mean=data.get("teacher/B_mean"),
+                   B_se=data.get("teacher/B_se"), alpha=data.get("rule_state/alpha"), fit=fit)
         if out["B"] is None and fit is None:
-            raise ValueError(f"{path}: no teacher B and no fit to transfer")
+            raise ValueError(f"{source}: no teacher B and no fit to transfer")
         out["n_phases"] = len(out["B"]) if out["B"] is not None else 1
         return out
 
@@ -216,7 +218,11 @@ class Tester:
     # ---- saving ----
 
     def save(self, path, trainer, record, tests, extra=None):
-        """One .npz per run: losses of every trial, checkpoint trials, weights and gradients (rule and exact) at the
+        """Save the run data to an NPZ archive."""
+        save_run_archive(path, **self.run_data(trainer, record, tests, extra))
+
+    def run_data(self, trainer, record, tests, extra=None):
+        """Losses of every trial, checkpoint trials, weights and gradients (rule and exact) at the
         checkpoints, the teacher's per-phase report (picked B, its mean and standard error, H1 fit cosines), the
         final rule state, the tests and the settings (json)."""
         arrays = dict(losses=np.asarray(record.losses), trials=np.asarray(record.trials),
@@ -246,7 +252,7 @@ class Tester:
         settings = dict(rule=trainer.rule.name, trainer=asdict(trainer.config), tester=asdict(self), K=trainer.K,
                         **(extra or {}))
         arrays["settings"] = np.array(json.dumps(settings, default=str))
-        save_run_archive(path, **arrays)
+        return arrays
 
 
 def save_run_archive(path, **arrays):

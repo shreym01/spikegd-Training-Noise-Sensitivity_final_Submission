@@ -2,7 +2,12 @@
 
 import os
 import time
-from pathlib import Path
+import traceback
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from multiprocessing import get_context
+from numbers import Integral
 
 # Set the experiment defaults before importing JAX. Shell overrides remain available.
 os.environ.setdefault("JAX_PLATFORMS", "cpu")
@@ -12,7 +17,7 @@ os.environ.setdefault("XLA_FLAGS", "--xla_cpu_multi_thread_eigen=false intra_op_
 
 import numpy as np  # noqa: E402
 
-from experiments._batch import run_jobs  # noqa: E402
+from experiments._batch import configure_worker  # noqa: E402
 
 from spikegd.QIF_test_bench.network import (  # noqa: E402
     Background,
@@ -31,7 +36,7 @@ TASKS = {
     "copy": (CopyTask, dict(n_symbols=3, sequence_length=3, delay=3, n_train=16, n_test=4)),
     "add": (AddTask, dict(sequence_length=4, n_train=16, n_test=4)),
     "mnist": (MnistTask, dict(n_train=16, n_test=4)),
-    "timit": (TimitTask, dict(max_sentences=4)),
+    "timit": (TimitTask, dict(max_sentences=4, cache_file=False)),
 }
 
 
@@ -175,27 +180,55 @@ def compare_murray(n_trials=300):
     return results
 
 
-def run_batch(
-    run, jobs, out, run_path, summarize, *,
-    root, workers, job_args=(), job_list="jobs.txt", log_prefix="",
-):
-    """Run selected benchmark jobs and summarize their saved results."""
-    jobs = tuple(jobs)
-    out = (root / Path(out)).resolve()
-    manifest = out / job_list
-    manifest.parent.mkdir(parents=True, exist_ok=True)
-    manifest.write_text("".join(f"{job}\n" for job in jobs), encoding="utf-8")
+def _compute_job(run, job, args):
+    log = StringIO()
+    with redirect_stdout(log), redirect_stderr(log):
+        try:
+            result = run(job, *args)
+        except Exception:
+            traceback.print_exc()
+            result = None
+    return result, log.getvalue()
 
-    logs = manifest.parent / "logs"
-    sanitize = str.maketrans("|@+", "__p")
-    pending = [
-        (job, (job, out, *job_args), logs / f"{log_prefix}{job.translate(sanitize)}.log")
-        for job in jobs
-        if not run_path(out, job).is_file()
-    ]
-    print(f"{len(jobs)} jobs selected, {len(jobs) - len(pending)} already saved.")
-    print(f"Job list: {manifest}")
-    failed = run_jobs(run, pending, workers)
-    summarize(out)
+
+def run_batch(run, jobs, results, run_path, *, workers, job_args):
+    """Run jobs in worker processes and return their data to the notebook."""
+    if isinstance(workers, bool) or not isinstance(workers, Integral) or workers < 1:
+        raise ValueError("The worker count must be a positive integer.")
+    keys = {job: run_path("", job) for job in jobs}
+    pending = {job: key for job, key in keys.items() if key not in results}
+    print(f"{len(keys)} jobs selected, {len(keys) - len(pending)} already complete.", flush=True)
+    if not pending:
+        return
+
+    failed = []
+    pool = ProcessPoolExecutor(
+        max_workers=min(workers, len(pending)), mp_context=get_context("spawn"), initializer=configure_worker,
+    )
+    try:
+        futures = {}
+        for job in pending:
+            try:
+                args = job_args(job)
+                futures[pool.submit(_compute_job, run, job, args)] = job
+            except Exception as error:
+                print(f"{job}: {error}", flush=True)
+                failed.append(job)
+
+        for future in as_completed(futures):
+            job = futures.pop(future)
+            try:
+                data, log = future.result()
+                if log:
+                    print(log, end="", flush=True)
+                if data is None:
+                    failed.append(job)
+                    continue
+                results.save(pending[job], data)
+            except Exception as error:
+                print(f"{job}: {error}", flush=True)
+                failed.append(job)
+    finally:
+        pool.shutdown(cancel_futures=True)
     if failed:
-        raise RuntimeError(f"{len(failed)} batch jobs failed. See {logs}")
+        raise RuntimeError(f"{len(failed)} batch jobs failed. See the cell output.")
