@@ -44,8 +44,8 @@ import numpy as np  # noqa: E402
 
 jax.config.update("jax_enable_x64", True)
 
-from spikegd.test_bench.training import LOSSES  # noqa: E402
-from spikegd.test_bench.tester import Tester, save_run_archive  # noqa: E402
+from spikegd.QIF_test_bench.training import LOSSES  # noqa: E402
+from spikegd.QIF_test_bench.tester import Tester, save_run_archive  # noqa: E402
 
 N_INPUTS = 10          # the Tester's test inputs at sigma = SIGMA
 SIGMA = 0.05
@@ -53,7 +53,7 @@ SIGMA = 0.05
 
 def bench_module(name):
     module = {"ratio": "ratio_bench", "fixed_k": "fixed_k_bench"}[name]
-    return importlib.import_module(f"experiments.test_bench.{module}")
+    return importlib.import_module(f"experiments.QIF_test_bench.{module}")
 
 
 def jobs(bench, out):

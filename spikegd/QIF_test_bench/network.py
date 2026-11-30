@@ -2,7 +2,7 @@
 
 The network keeps its structure and trainable parameters separate.
 
-    from spikegd.test_bench.network import NetConfig, build_net, load_net
+    from spikegd.QIF_test_bench.network import NetConfig, build_net, load_net
 
     config = NetConfig(architecture="fc_rnn", neurons_per_layer=[3], n_input_neurons=1, n_readout_neurons=2)
     net = build_net(config)

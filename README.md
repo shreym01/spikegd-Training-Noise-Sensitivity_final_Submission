@@ -31,7 +31,7 @@ For instructions on the additional code, see:
 
 - [Local learning rules notebook](experiments/local_rules/README.md)
 - [QIF capacity-bound notebook](experiments/capacity_bound/README.md)
-- [Refactored QIF test bench notebook](experiments/test_bench/README.md)
+- [Refactored QIF test bench notebook](experiments/QIF_test_bench/README.md)
 
 ## Citation
 

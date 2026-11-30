@@ -23,12 +23,12 @@ import numpy as np  # noqa: E402
 
 jax.config.update("jax_enable_x64", True)
 
-from spikegd.test_bench.training import ExactGradientAt, RuleGradient, Weights  # noqa: E402
-from experiments.test_bench.ratio_bench import (BACKGROUND_RATE, BACKGROUND_WEIGHT, CHECKPOINT_EVERY, FREE_SIGNS, N_CYCLES,  # noqa: E402
+from spikegd.QIF_test_bench.training import ExactGradientAt, RuleGradient, Weights  # noqa: E402
+from experiments.QIF_test_bench.ratio_bench import (BACKGROUND_RATE, BACKGROUND_WEIGHT, CHECKPOINT_EVERY, FREE_SIGNS, N_CYCLES,  # noqa: E402
                          N_NEURONS, N_TEST, RATIOS, TEST_JITTERS, TRAIN_JITTER, W_OUT0, build, rules,
                          run_path)
-from spikegd.test_bench.tester import TRANSFER_CASES, TRANSFER_LEVELS, Tester  # noqa: E402
-from spikegd.test_bench.training import Trainer, TrainerConfig  # noqa: E402
+from spikegd.QIF_test_bench.tester import TRANSFER_CASES, TRANSFER_LEVELS, Tester  # noqa: E402
+from spikegd.QIF_test_bench.training import Trainer, TrainerConfig  # noqa: E402
 
 TRANSFER = {case: TRANSFER_LEVELS for case in TRANSFER_CASES}   # the paper's levels 0.25 ... 2.0, both cases
 TRANSFER_SEEDS = (0, 1, 2)                                         # local_rules/config.py: N_SEEDS = 3

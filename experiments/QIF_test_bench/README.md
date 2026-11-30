@@ -4,11 +4,11 @@ The notebook runs the QIF network, tasks, losses, learning rules, and trainer de
 
 ## Run the notebook
 
-From the repository root, install the package and open the notebook in the same Python environment. [test_bench.ipynb](test_bench.ipynb)
+From the repository root, install the package and open the notebook in the same Python environment. [QIF_test_bench.ipynb](QIF_test_bench.ipynb)
 
 ```sh
 python -m pip install -e .
-python -m jupyter notebook experiments/test_bench/test_bench.ipynb
+python -m jupyter notebook experiments/QIF_test_bench/QIF_test_bench.ipynb
 ```
 
 Use **Run All** in a fresh kernel. The default cyclic run generates its own inputs and takes 10 training trials on CPU in float64. The notebook displays the training loss and a sample rollout with the final readout, target, and spike raster. Restart the kernel before changing JAX startup settings.
@@ -16,29 +16,28 @@ Use **Run All** in a fresh kernel. The default cyclic run generates its own inpu
 ## File structure
 
 ```text
-experiments/test_bench/
-  test_bench.ipynb   Demo, inline figures, export, and batch workflows
-  bench.py           Demo presets, plots, and batch coordination
-  ratio_bench.py     Readout-ratio benchmark
-  ratio_transfer.py  Transfer experiments for the readout-ratio benchmark
-  fixed_k_bench.py   Fixed-k benchmark and transfer experiments
-  curvature.py       Curvature analysis of saved runs
-  murray_tests.py    Murray rule and teacher comparisons
+experiments/QIF_test_bench/
+  QIF_test_bench.ipynb   Demo, inline figures, export, and batch workflows
+  bench.py               Demo presets, plots, batch coordination, and Murray comparisons
+  ratio_bench.py         Readout-ratio benchmark
+  ratio_transfer.py      Transfer experiments for the readout-ratio benchmark
+  fixed_k_bench.py       Fixed-k benchmark and transfer experiments
+  curvature.py           Curvature analysis of saved runs
   README.md
 ```
 
-The reusable modules are in `spikegd/test_bench/`.
+The reusable modules are in `spikegd/QIF_test_bench/`.
 
 | File | Contents |
 | --- | --- |
-| [network.py](../../spikegd/test_bench/network.py) | `NetConfig`, `QIFNet`, the event loop and alpha-kernel head, and NPZ export and loading |
-| [tasks.py](../../spikegd/test_bench/tasks.py) | `Sample`, `NetRequirements`, spike encodings, and the cyclic, copy, adding, MNIST, and TIMIT tasks |
-| [rules.py](../../spikegd/test_bench/rules.py) | QIF event maps and Jacobians, exact autodiff, RFLO, H1, and e-prop |
-| [training.py](../../spikegd/test_bench/training.py) | Losses, trainer configuration, checkpoints, records, metrics, and figure interfaces |
-| [checks.py](../../spikegd/test_bench/checks.py) | Shared parameter validation |
-| [oracle.py](../../spikegd/test_bench/oracle.py) | JIT-compiled simulation, exact and perturbed gradients, and spike credit |
-| [teachers.py](../../spikegd/test_bench/teachers.py) | Perturbation-based feedback and H1 ridge fitting |
-| [tester.py](../../spikegd/test_bench/tester.py) | Input jitter, transfer conditions, supervision replay, and run archives |
+| [network.py](../../spikegd/QIF_test_bench/network.py) | `NetConfig`, `QIFNet`, the event loop and alpha-kernel head, and NPZ export and loading |
+| [tasks.py](../../spikegd/QIF_test_bench/tasks.py) | `Sample`, `NetRequirements`, spike encodings, and the cyclic, copy, adding, MNIST, and TIMIT tasks |
+| [rules.py](../../spikegd/QIF_test_bench/rules.py) | QIF event maps and Jacobians, exact autodiff, RFLO, H1, and e-prop |
+| [training.py](../../spikegd/QIF_test_bench/training.py) | Losses, trainer configuration, checkpoints, records, metrics, and figure interfaces |
+| [checks.py](../../spikegd/QIF_test_bench/checks.py) | Shared parameter validation |
+| [oracle.py](../../spikegd/QIF_test_bench/oracle.py) | JIT-compiled simulation, exact and perturbed gradients, and spike credit |
+| [teachers.py](../../spikegd/QIF_test_bench/teachers.py) | Perturbation-based feedback and H1 ridge fitting |
+| [tester.py](../../spikegd/QIF_test_bench/tester.py) | Input jitter, transfer conditions, supervision replay, and run archives |
 
 ## Configure the demo
 

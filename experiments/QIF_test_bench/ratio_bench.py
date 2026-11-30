@@ -1,7 +1,7 @@
 """Read-out ratio ablation: N = 10 neurons, k = round(ratio * N) read-outs (ratio 0.1 = 9 hidden ... 1.0 = none
 hidden), 14 rules, 5 seeds, 10 000 trials, on the cyclic task with slightly jittered input (Tester).
 
-Use the readout-ratio batch cell in test_bench.ipynb for parallel jobs.
+Use the readout-ratio batch cell in QIF_test_bench.ipynb for parallel jobs.
 
 Per job, ratio_results/runs/<rule>__r<ratio>__s<seed>.npz (Tester.save): the loss of every trial, weights, rule
 gradient and exact gradient every CHECKPOINT_EVERY trials, the teacher's picked B per phase (perturbation teacher)
@@ -23,13 +23,13 @@ import numpy as np  # noqa: E402
 
 jax.config.update("jax_enable_x64", True)
 
-from spikegd.test_bench.tasks import CyclicTask  # noqa: E402
-from spikegd.test_bench.rules import ExactGradient  # noqa: E402
-from spikegd.test_bench.training import ExactGradientAt, RuleGradient, Weights  # noqa: E402
-from spikegd.test_bench.network import Background, InputChannels, NetConfig, WeightInit, build_net  # noqa: E402
-from spikegd.test_bench.rules import eprop, h1, rflo  # noqa: E402
-from spikegd.test_bench.tester import Tester  # noqa: E402
-from spikegd.test_bench.training import Trainer, TrainerConfig  # noqa: E402
+from spikegd.QIF_test_bench.tasks import CyclicTask  # noqa: E402
+from spikegd.QIF_test_bench.rules import ExactGradient  # noqa: E402
+from spikegd.QIF_test_bench.training import ExactGradientAt, RuleGradient, Weights  # noqa: E402
+from spikegd.QIF_test_bench.network import Background, InputChannels, NetConfig, WeightInit, build_net  # noqa: E402
+from spikegd.QIF_test_bench.rules import eprop, h1, rflo  # noqa: E402
+from spikegd.QIF_test_bench.tester import Tester  # noqa: E402
+from spikegd.QIF_test_bench.training import Trainer, TrainerConfig  # noqa: E402
 
 # ---- the bench ----
 N_NEURONS = 10
