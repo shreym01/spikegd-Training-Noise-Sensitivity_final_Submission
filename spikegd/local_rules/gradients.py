@@ -33,14 +33,14 @@ through the end state with the same convention as each mode.
 from collections.abc import Callable
 from functools import partial
 
-from . import config as C  # Set JAX defaults before importing it.
-
 import jax
 import jax.numpy as jnp
 from jax import lax
 from jaxtyping import Array
 
 from spikegd.qif import QIFNeuron
+
+from . import config as C
 
 
 def make_neuron(cfg=C.TASK):
@@ -76,6 +76,7 @@ def _make_flow_jvp(neuron: QIFNeuron) -> Callable:
     """
     Creates a flow derivative that propagates all eligibility directions.
     """
+
     def flow_jvp(x: Array, dt: Array, z: Array, ddt: Array) -> Array:
         return jax.jvp(neuron.flow, (x, dt), (z, ddt))[1]
 
@@ -175,8 +176,13 @@ def make_fast_grad(
     # fixed signal per hidden spike: S (N - ntar, Kh), no target errors in it
     OFFS = None if offtarget_fixed is None else jnp.asarray(offtarget_fixed)
     hidden = OFFT is not None or OFFS is not None or return_pieces
-    Kh = (OFFT.shape[-1] if OFFT is not None
-          else OFFS.shape[-1] if OFFS is not None else (n_hidden_spikes or 8))
+    Kh = (
+        OFFT.shape[-1]
+        if OFFT is not None
+        else OFFS.shape[-1]
+        if OFFS is not None
+        else (n_hidden_spikes or 8)
+    )
     NT = N if hidden else ntar
     store = CROSS is not None or hidden
 
@@ -531,7 +537,10 @@ def make_eligibility(neuron: QIFNeuron, trial: dict) -> Callable:
     return eligibilityfn
 
 
-# ---- Spike counts and Lyapunov exponents ----
+# %%
+############################
+### Spike counts and Lyapunov exponents
+############################
 
 
 def make_spike_counts(task, neuron):
@@ -539,7 +548,9 @@ def make_spike_counts(task, neuron):
     cfg, N = task["cfg"], task["cfg"]["N"]
 
     def spike_counts(w, x0, spikes):
-        _, is_in, neurons, _ = neuron.event(x0, w_to_weights_net(w), task["weights_in"], spikes, cfg)
+        _, is_in, neurons, _ = neuron.event(
+            x0, w_to_weights_net(w), task["weights_in"], spikes, cfg
+        )
         net = (~is_in) & (neurons >= 0)
         return jnp.sum(net[:, None] & (neurons[:, None] == jnp.arange(N)), axis=0)
 
@@ -570,11 +581,16 @@ def make_lyapunov(task, neuron):
     def lyapunov(w, x0, spikes_in):
         wn = w_to_weights_net(w)
         order = jnp.argsort(spikes_in[0])
-        spikes = (jnp.append(spikes_in[0][order], jnp.inf), jnp.append(spikes_in[1][order], 0))
+        spikes = (
+            jnp.append(spikes_in[0][order], jnp.inf),
+            jnp.append(spikes_in[1][order], 0),
+        )
 
         def event_map(s, counter):
             t, x = s[0], s[1:].reshape(2, N)
-            new, _ = neuron.spike((t, x, neuron.dt_spike(x), counter), wn, task["weights_in"], spikes, cfg)
+            new, _ = neuron.spike(
+                (t, x, neuron.dt_spike(x), counter), wn, task["weights_in"], spikes, cfg
+            )
             return jnp.concatenate([new[0][None], new[1].ravel()])
 
         def step(carry, _):
@@ -586,13 +602,19 @@ def make_lyapunov(task, neuron):
             Jm = jnp.where(valid, Jm, jnp.eye(D))
             Q, R = jnp.linalg.qr(Jm @ Q)
             Qb, Rb = jnp.linalg.qr((Jm * mask) @ Qb)
-            logs = logs + jnp.where(valid, jnp.log(jnp.maximum(jnp.abs(jnp.diag(R)), 1e-300)), 0.0)
-            logs_b = logs_b + jnp.where(valid, jnp.log(jnp.maximum(jnp.abs(jnp.diag(Rb)), 1e-300)), 0.0)
+            logs = logs + jnp.where(
+                valid, jnp.log(jnp.maximum(jnp.abs(jnp.diag(R)), 1e-300)), 0.0
+            )
+            logs_b = logs_b + jnp.where(
+                valid, jnp.log(jnp.maximum(jnp.abs(jnp.diag(Rb)), 1e-300)), 0.0
+            )
             return (new, Q, Qb, logs, logs_b, n + valid), None
 
         state0 = (jnp.array(0.0), x0, neuron.dt_spike(x0), jnp.array(0))
         z = jnp.zeros(D)
-        (_, _, _, logs, logs_b, n), _ = lax.scan(step, (state0, jnp.eye(D), jnp.eye(D), z, z, jnp.array(0)), None, length=K)
+        (_, _, _, logs, logs_b, n), _ = lax.scan(
+            step, (state0, jnp.eye(D), jnp.eye(D), z, z, jnp.array(0)), None, length=K
+        )
         n = jnp.maximum(n, 1)
         return -jnp.sort(-logs / n), -jnp.sort(-logs_b / n), n
 

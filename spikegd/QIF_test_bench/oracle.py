@@ -11,6 +11,7 @@ teacher), and the exact credit of every network spike, C_k = dL/dt_k over all pa
 Inputs are merged with the background once per sample, outside jit (merge_inputs runs in numpy); every function is
 compiled once per trial length T and input shape.
 """
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -23,7 +24,7 @@ class Oracle:
         self.loss_fn = loss_fn
         self._merged, self._compiled = {}, {}
 
-    # ---- inputs ----
+    ### Inputs
 
     def merged(self, sample):
         """Task and background spikes of a sample, merged and sorted (cached by the sample's spikes); a sample that
@@ -44,46 +45,65 @@ class Oracle:
             self._compiled[key] = jax.jit(getattr(self, f"_{kind}")(float(T)))
         return self._compiled[key]
 
-    # ---- public ----
+    ### Public
 
     def forward(self, params, sample):
-        y, events = self._function("forward", sample.T)(params, self.merged(sample), sample.read_at)
+        y, events = self._function("forward", sample.T)(
+            params, self.merged(sample), sample.read_at
+        )
         if np.isnan(np.asarray(events[0])).any():
-            raise ValueError(f"forward: the simulation did not reach T = {sample.T} within K = {self.K} events; raise K")
+            raise ValueError(
+                f"forward: the simulation did not reach T = {sample.T} within K = {self.K} events; raise K"
+            )
         return y, events
 
     def value_grad(self, params, sample):
-        return self._function("value_grad", sample.T)(params, self.merged(sample), sample.read_at, sample.y_star)
+        return self._function("value_grad", sample.T)(
+            params, self.merged(sample), sample.read_at, sample.y_star
+        )
 
     def loss_and_dloss_dy(self, y, sample):
         return jax.value_and_grad(self._loss)(y, sample.y_star)
 
     def noisy_value_grad(self, params, sample, xi_b):
-        return self._function("noisy_value_grad", sample.T)(params, self.merged(sample), sample.read_at,
-                                                            sample.y_star, xi_b)
+        return self._function("noisy_value_grad", sample.T)(
+            params, self.merged(sample), sample.read_at, sample.y_star, xi_b
+        )
 
     def spike_credit(self, params, sample):
-        return self._function("spike_credit", sample.T)(params, self.merged(sample), sample.read_at, sample.y_star)
+        return self._function("spike_credit", sample.T)(
+            params, self.merged(sample), sample.read_at, sample.y_star
+        )
 
-    # ---- builders (one per kind; T fixed) ----
+    ### Builders (one per kind; T fixed)
 
     def _loss(self, y, y_star):
         return self.loss_fn(y, y_star, **self.task.loss_kwargs)
 
     def _forward(self, T):
         def forward(params, spikes, read_at):
-            return self.net.forward(params, spikes, T, self.K, read_at, add_background=False)
+            return self.net.forward(
+                params, spikes, T, self.K, read_at, add_background=False
+            )
+
         return forward
 
     def _value_grad(self, T):
         def loss(params, spikes, read_at, y_star):
-            return self._loss(self.net.forward(params, spikes, T, self.K, read_at, add_background=False)[0], y_star)
+            return self._loss(
+                self.net.forward(
+                    params, spikes, T, self.K, read_at, add_background=False
+                )[0],
+                y_star,
+            )
+
         return jax.value_and_grad(loss)
 
     def _noisy_value_grad(self, T):
         def loss(params, spikes, read_at, y_star, xi_b):
             events = simulate_kicked(self.net, params, spikes, T, self.K, xi_b=xi_b)
             return self._loss(self.net.output(params, events, read_at), y_star)
+
         return jax.value_and_grad(loss)
 
     def _spike_credit(self, T):
@@ -96,18 +116,32 @@ class Oracle:
             def loss_kicked(xi):
                 events = simulate_kicked(net, params, spikes, T, K, xi_state=xi)
                 return self._loss(net.output(params, events, read_at), y_star)
+
             G = jax.grad(loss_kicked)(jnp.zeros((K, 2, net.n_neurons)))
             times, is_input, neuron, states = simulate_kicked(net, params, spikes, T, K)
             previous = jnp.concatenate([params["x0"][None], states[:-1]])
             j = jnp.maximum(neuron, 0)
-            x_j = previous[jnp.arange(K), :, j]                                    # (K, 2)
-            slope = jax.vmap(lambda x: jax.grad(lambda v: net.neuron.dt_spike(jnp.stack([v, x[1]])))(x[0]))(x_j)
+            x_j = previous[jnp.arange(K), :, j]  # (K, 2)
+            slope = jax.vmap(
+                lambda x: jax.grad(lambda v: net.neuron.dt_spike(jnp.stack([v, x[1]])))(
+                    x[0]
+                )
+            )(x_j)
             G_previous = jnp.concatenate([jnp.zeros((1, 2, net.n_neurons)), G[:-1]])
             dL_dV = G_previous[jnp.arange(K), 0, j]
-            own_before = jnp.concatenate([jnp.zeros(1, bool), (~is_input[:-1]) & (neuron[:-1] == neuron[1:])])
+            own_before = jnp.concatenate(
+                [jnp.zeros(1, bool), (~is_input[:-1]) & (neuron[:-1] == neuron[1:])]
+            )
             spike = (neuron >= 0) & ~is_input
-            ok = spike & (jnp.arange(K) > 0) & ~own_before & jnp.isfinite(slope) & (jnp.abs(slope) > 1e-12)
+            ok = (
+                spike
+                & (jnp.arange(K) > 0)
+                & ~own_before
+                & jnp.isfinite(slope)
+                & (jnp.abs(slope) > 1e-12)
+            )
             return jnp.where(ok, dL_dV / jnp.where(ok, slope, 1.0), 0.0), ok
+
         return credit
 
 
@@ -143,7 +177,12 @@ def simulate_kicked(net, params, spikes, T, K, xi_b=None, xi_state=None):
             dt_next = jnp.where(keep, neuron_model.dt_spike(x), dt_next)
         return (t, x, dt_next, counter), (t, spike_in, j, x)
 
-    start = (jnp.array(0.0), params["x0"], neuron_model.dt_spike(params["x0"]), jnp.array(0))
+    start = (
+        jnp.array(0.0),
+        params["x0"],
+        neuron_model.dt_spike(params["x0"]),
+        jnp.array(0),
+    )
     _, events = lax.scan(step, start, jnp.arange(K))
     return events
 

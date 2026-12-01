@@ -10,7 +10,6 @@ from collections.abc import Callable
 
 import numpy as np
 
-
 Scalar = float | complex | np.number | np.ndarray
 
 
@@ -288,7 +287,10 @@ def groups(ev: dict, t_inputs: np.ndarray, T_end: float = np.inf) -> list[dict]:
     return out
 
 
-# ---- Delayed re-entry (values only) ----
+# %%
+############################
+### Delayed re-entry (values only)
+############################
 
 
 def r1_outputs(

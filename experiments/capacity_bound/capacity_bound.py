@@ -9,7 +9,13 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from spikegd.capacity_bound.simulation import PI, groups, initial_basis, qr_accumulate, simulate
+from spikegd.capacity_bound.simulation import (
+    PI,
+    groups,
+    initial_basis,
+    qr_accumulate,
+    simulate,
+)
 from spikegd.capacity_bound.validation import (
     capture_results,
     check_simulator,
@@ -23,7 +29,10 @@ if TYPE_CHECKING:
 OUTPUT_DIR = Path(__file__).resolve().parent / "outputs"
 
 
-# ---- Paper figures ----
+# %%
+############################
+### Paper figures
+############################
 
 
 WIDTH = 5.5  # inches, NeurIPS text width
@@ -575,9 +584,7 @@ def generate_pseudospike(
         return abs(float(jax.grad(t_ps)(w0)) / float(jax.grad(last_out)(w0)))
 
     DT = np.array([0.02, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5, 6])
-    CACHE = (
-        Path(output_dir) / "data" / "pseudospike_data.npz"
-    )
+    CACHE = Path(output_dir) / "data" / "pseudospike_data.npz"
     if CACHE.exists() and not recompute:
         with np.load(CACHE) as cached:
             data = dict(cached)
@@ -650,20 +657,28 @@ def generate_figures(
     selected = tuple(FIGURES) if names is None else tuple(names)
     unknown = [name for name in selected if name not in FIGURES]
     if unknown:
-        raise ValueError(f"Unknown figure {unknown[0]!r}. Choose from {', '.join(FIGURES)}.")
+        raise ValueError(
+            f"Unknown figure {unknown[0]!r}. Choose from {', '.join(FIGURES)}."
+        )
 
     output_dir = Path(output_dir)
     paths = []
     with plt.rc_context():
         for name in selected:
             kwargs = {"recompute": recompute} if name == "pseudospike" else {}
-            with capture_results(f"FIGURE_{name.upper()}", f"Figure: {name}", output_dir / "RUN_RESULTS.md"):
+            with capture_results(
+                f"FIGURE_{name.upper()}",
+                f"Figure: {name}",
+                output_dir / "RUN_RESULTS.md",
+            ):
                 FIGURES[name](output_dir, **kwargs)
             paths.append(output_dir / f"{name}.svg")
     return paths
 
 
-def run_checks(output_dir: str | Path = OUTPUT_DIR, *, full: bool = False) -> list[dict]:
+def run_checks(
+    output_dir: str | Path = OUTPUT_DIR, *, full: bool = False
+) -> list[dict]:
     """Update the report with simulator and bound checks, and optionally the full gradient suite."""
     report = Path(output_dir) / "RUN_RESULTS.md"
     with capture_results("NUMERICS", "Simulator checks", report):
@@ -676,6 +691,8 @@ def run_checks(output_dir: str | Path = OUTPUT_DIR, *, full: bool = False) -> li
         passed = sum(row["ok"] for row in records)
         errata = sum(row["expected_fail"] and not row["ok"] for row in records)
         unexpected = len(records) - passed - errata
-        print(f"Gradient checks: {passed} passed, {errata} known errata, {unexpected} unexpected failures.")
+        print(
+            f"Gradient checks: {passed} passed, {errata} known errata, {unexpected} unexpected failures."
+        )
     print(f"Validation report: {report}")
     return records

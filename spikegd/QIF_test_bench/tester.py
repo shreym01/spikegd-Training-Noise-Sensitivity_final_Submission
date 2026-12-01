@@ -33,6 +33,7 @@ teacher, to a new student trained under a condition the supervision never saw (l
 transfer_mode "replay" uses the saved B of every phase; "redraw" draws B again from the saved N(mean, se^2) (a
 neuron whose mean is missing keeps the saved B).
 """
+
 import json
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
@@ -43,12 +44,18 @@ import numpy as np
 
 from .checks import check_choice, check_int, check_number
 from .rules import Teacher
-from .training import LOSSES
 from .tasks import CustomAnalysisTask, NetRequirements, Sample
-
+from .training import LOSSES
 
 TRANSFER_CASES = ("input", "init")
-TRANSFER_LEVELS = (0.25, 0.5, 0.75, 1.0, 1.5, 2.0)          # local_rules/config.py: LEVELS, for both cases
+TRANSFER_LEVELS = (
+    0.25,
+    0.5,
+    0.75,
+    1.0,
+    1.5,
+    2.0,
+)  # local_rules/config.py: LEVELS, for both cases
 
 
 def jitter_spikes(spikes, sigma, rng):
@@ -67,32 +74,48 @@ class JitteredTask:
     is effectively unbounded, so the trainer's trial n uses sample n."""
 
     def __init__(self, task, net, sigma, seed):
-        if isinstance(task, CustomAnalysisTask) and getattr(task, "requirements", None) is None:
+        if (
+            isinstance(task, CustomAnalysisTask)
+            and getattr(task, "requirements", None) is None
+        ):
             task.bind(NetRequirements.from_net(net))
         self.task, self.net, self.sigma, self.seed = task, net, float(sigma), int(seed)
         base = task.sample(0, "train")
         self.base = base
         self.base_input = net.merge_inputs(base.spikes_in, base.T)
-        self.loss, self.loss_kwargs, self.splits = task.loss, task.loss_kwargs, ("train",)
+        self.loss, self.loss_kwargs, self.splits = (
+            task.loss,
+            task.loss_kwargs,
+            ("train",),
+        )
 
-    def __getattr__(self, name):                     # everything else (k, t_star, describe, ...) from the base task
+    def __getattr__(
+        self, name
+    ):  # everything else (k, t_star, describe, ...) from the base task
         return getattr(self.task, name)
 
     def n_samples(self, split="train"):
-        return 2 ** 31 - 1
+        return 2**31 - 1
 
     def jittered(self, sigma, stream, index):
         rng = np.random.default_rng([self.seed, stream, index])
         base = self.base
-        return Sample(spikes_in=base.spikes_in, y_star=base.y_star, read_at=base.read_at, T=base.T,
-                      merged=jitter_spikes(self.base_input, sigma, rng))
+        return Sample(
+            spikes_in=base.spikes_in,
+            y_star=base.y_star,
+            read_at=base.read_at,
+            T=base.T,
+            merged=jitter_spikes(self.base_input, sigma, rng),
+        )
 
     def sample(self, index=0, split="train"):
         return self.jittered(self.sigma, 0, index)
 
     def shift_base(self, sigma, key):
         """Replace the base input by one jittered copy of it, kept for the whole run (the transfer test's input)."""
-        self.base_input = jitter_spikes(self.base_input, sigma, np.random.default_rng(key))
+        self.base_input = jitter_spikes(
+            self.base_input, sigma, np.random.default_rng(key)
+        )
 
 
 @dataclass
@@ -100,6 +123,7 @@ class ReplayTeacher(Teacher):
     """A frozen teacher: replays a finished run's supervision phase by phase, with no teacher network.
     supervision     dict from Tester.load_supervision: B (P, N, n_out), B_mean, B_se (P, N), alpha (2, N), fit
     mode            "replay" (the saved B) or "redraw" (B ~ N(B_mean, B_se^2) again)"""
+
     supervision: dict = None
     mode: str = "replay"
     n_corrections: int = 1
@@ -115,15 +139,20 @@ class ReplayTeacher(Teacher):
         if saved.get("B") is not None:
             B = np.asarray(saved["B"][phase], float).copy()
             if self.mode == "redraw" and saved.get("B_mean") is not None:
-                mean, spread = np.asarray(saved["B_mean"][phase]), np.asarray(saved["B_se"][phase])
+                mean, spread = (
+                    np.asarray(saved["B_mean"][phase]),
+                    np.asarray(saved["B_se"][phase]),
+                )
                 known = np.isfinite(mean) & np.isfinite(spread)
                 B[known, 0] = rng.normal(mean[known], spread[known])
             new["B"] = jnp.asarray(B)
         if saved.get("fit") is not None:
-            new["fit"] = {name: jnp.asarray(theta) for name, theta in saved["fit"].items()}
+            new["fit"] = {
+                name: jnp.asarray(theta) for name, theta in saved["fit"].items()
+            }
         info = dict(mode=self.mode)
         if "B" in new:
-            info["B"] = np.asarray(new["B"])                    # saved as teacher/B, as in the main run
+            info["B"] = np.asarray(new["B"])  # saved as teacher/B, as in the main run
         return new, dict(teacher_state, phase=phase + 1), info
 
 
@@ -136,6 +165,7 @@ class Tester:
     seed            seed of the jitters (training and test streams are separate)
     transfer_mode   transfer test: "replay" the saved B of every phase, or "redraw" it from N(B_mean, B_se^2)
     """
+
     train_jitter: float = 0.05
     test_jitters: tuple = (0.05, 0.1, 0.25, 0.5, 1.0)
     n_test: int = 10
@@ -153,7 +183,7 @@ class Tester:
         self.task = JitteredTask(task, net, self.train_jitter, self.seed)
         return self.task
 
-    # ---- transfer test ----
+    ### Transfer test
 
     @staticmethod
     def load_supervision(path):
@@ -167,9 +197,17 @@ class Tester:
         """Extract the supervision needed for replay from a completed run."""
         fit = None
         if "rule_state/fit/theta_A" in data:
-            fit = dict(theta_A=data["rule_state/fit/theta_A"], theta_C=data["rule_state/fit/theta_C"])
-        out = dict(B=data.get("teacher/B"), B_mean=data.get("teacher/B_mean"),
-                   B_se=data.get("teacher/B_se"), alpha=data.get("rule_state/alpha"), fit=fit)
+            fit = dict(
+                theta_A=data["rule_state/fit/theta_A"],
+                theta_C=data["rule_state/fit/theta_C"],
+            )
+        out = dict(
+            B=data.get("teacher/B"),
+            B_mean=data.get("teacher/B_mean"),
+            B_se=data.get("teacher/B_se"),
+            alpha=data.get("rule_state/alpha"),
+            fit=fit,
+        )
         if out["B"] is None and fit is None:
             raise ValueError(f"{source}: no teacher B and no fit to transfer")
         out["n_phases"] = len(out["B"]) if out["B"] is not None else 1
@@ -177,27 +215,38 @@ class Tester:
 
     def frozen(self, rule, supervision):
         """The same rule with its teacher replaced by the replay of `supervision`."""
-        teacher = ReplayTeacher(supervision=supervision, mode=self.transfer_mode,
-                                n_corrections=supervision["n_phases"])
+        teacher = ReplayTeacher(
+            supervision=supervision,
+            mode=self.transfer_mode,
+            n_corrections=supervision["n_phases"],
+        )
         return replace(rule, teacher=teacher)
 
     def transfer(self, task, net, params, case, level):
         """Apply the transfer condition: "input" shifts the wrapped task's base input (call wrap first), "init"
         perturbs the initial recurrent weights. Returns the (possibly new) initial params."""
         check_choice("case", case, ("input", "init"))
-        key = [self.seed, 1000 + ("input", "init").index(case), int(round(1000 * level))]
+        key = [
+            self.seed,
+            1000 + ("input", "init").index(case),
+            int(round(1000 * level)),
+        ]
         if case == "input":
             task.shift_base(level, key)
             return params
         noise = np.random.default_rng(key).normal(size=np.shape(params["weights_net"]))
         scale = level / np.sqrt(net.n_neurons)
-        return dict(params, weights_net=params["weights_net"] + scale * noise * np.asarray(net.connection_mask))
+        return dict(
+            params,
+            weights_net=params["weights_net"]
+            + scale * noise * np.asarray(net.connection_mask),
+        )
 
-    # ---- tests ----
+    ### Tests
 
-    def evaluate(self, trainer, params):
+    def evaluate(self, trainer, params, *, raw=False):
         """Per test sigma: the loss of every test sample, order_score and first_order; and the same on the base
-        input (sigma 0)."""
+        input (sigma 0). Optionally record the inputs, readouts and spike events."""
         task = self.task
         loss_fn = LOSSES[task.loss]
         target = target_sequence(task)
@@ -205,6 +254,8 @@ class Tester:
         levels = [0.0] + list(self.test_jitters)
         for level, sigma in enumerate(levels):
             losses, scores, first = [], [], []
+            readouts, event_times, event_is_input, event_neurons = [], [], [], []
+            input_times, input_channels = [], []
             for index in range(1 if sigma == 0 else self.n_test):
                 sample = task.jittered(sigma, 1 + level, index)
                 y, events = trainer.oracle.forward(params, sample)
@@ -212,21 +263,66 @@ class Tester:
                 produced = produced_sequence(trainer.net, events, sample.T)
                 scores.append(order_score(produced, target))
                 first.append(first_order(produced, task.k))
-            out[f"{sigma:g}"] = dict(loss=losses, order_score=scores, first_order=first)
+                if raw:
+                    readouts.append(np.asarray(y))
+                    times, is_input, neurons = map(np.asarray, events[:3])
+                    event_times.append(times)
+                    event_is_input.append(is_input)
+                    event_neurons.append(neurons)
+                    times_in, channels_in = map(np.asarray, sample.merged)
+                    input_times.append(times_in)
+                    input_channels.append(channels_in)
+            result = dict(loss=losses, order_score=scores, first_order=first)
+            if raw:
+                result.update(
+                    readout=np.stack(readouts),
+                    event_times=np.stack(event_times),
+                    event_is_input=np.stack(event_is_input),
+                    event_neurons=np.stack(event_neurons),
+                    input_times=np.concatenate(input_times),
+                    input_channels=np.concatenate(input_channels),
+                    input_offsets=np.cumsum(
+                        [0] + [len(times) for times in input_times]
+                    ),
+                )
+            out[f"{sigma:g}"] = result
         return out
 
-    # ---- saving ----
+    ### Saving
 
     def save(self, path, trainer, record, tests, extra=None):
         """Save the run data to an NPZ archive."""
         save_run_archive(path, **self.run_data(trainer, record, tests, extra))
 
     def run_data(self, trainer, record, tests, extra=None):
-        """Losses of every trial, checkpoint trials, weights and gradients (rule and exact) at the
-        checkpoints, the teacher's per-phase report (picked B, its mean and standard error, H1 fit cosines), the
-        final rule state, the tests and the settings (json)."""
-        arrays = dict(losses=np.asarray(record.losses), trials=np.asarray(record.trials),
-                      skipped=np.asarray(record.skipped, int))
+        """Pack losses, checkpoints, task inputs and target, run parameters, supervision and test results."""
+        arrays = dict(
+            losses=np.asarray(record.losses),
+            trials=np.asarray(record.trials),
+            skipped=np.asarray(record.skipped, int),
+        )
+        for label, params in (
+            ("initial_params", trainer.initial_params),
+            ("final_params", record.params),
+        ):
+            if params is not None:
+                arrays.update(
+                    {
+                        f"{label}/{name}": np.asarray(value)
+                        for name, value in params.items()
+                    }
+                )
+        base = self.task.base
+        times, channels = self.task.base_input
+        arrays.update(
+            {
+                "task/T": np.asarray(base.T),
+                "task/read_at": np.asarray(base.read_at),
+                "task/target": np.asarray(base.y_star),
+                "task/input_times": np.asarray(times),
+                "task/input_channels": np.asarray(channels),
+            }
+        )
         for metric in ("weights", "rule_gradient", "exact_gradient"):
             for key in ("weights_net", "weights_in", "w_out"):
                 values = [entry[key] for entry in record.metrics.get(metric, [])]
@@ -235,10 +331,14 @@ class Tester:
         phases = record.teacher
         for key in ("B", "B_mean", "B_se", "n_branches", "teacher_loss", "first_trial"):
             if phases and key in phases[0]:
-                arrays[f"teacher/{key}"] = np.stack([np.asarray(phase[key]) for phase in phases])
+                arrays[f"teacher/{key}"] = np.stack(
+                    [np.asarray(phase[key]) for phase in phases]
+                )
         for key in ("cos_local", "cos_fit"):
             if phases and key in phases[0]:
-                arrays[f"teacher/{key}"] = np.array([[phase[key][i] for i in sorted(phase[key])] for phase in phases])
+                arrays[f"teacher/{key}"] = np.array(
+                    [[phase[key][i] for i in sorted(phase[key])] for phase in phases]
+                )
         for key, value in trainer.rule_state.items():
             if key == "fit":
                 for name, theta in value.items():
@@ -249,8 +349,13 @@ class Tester:
             for sigma, values in result.items():
                 for name, entries in values.items():
                     arrays[f"test/{when}/{sigma}/{name}"] = np.asarray(entries)
-        settings = dict(rule=trainer.rule.name, trainer=asdict(trainer.config), tester=asdict(self), K=trainer.K,
-                        **(extra or {}))
+        settings = dict(
+            rule=trainer.rule.name,
+            trainer=asdict(trainer.config),
+            tester=asdict(self),
+            K=trainer.K,
+            **(extra or {}),
+        )
         arrays["settings"] = np.array(json.dumps(settings, default=str))
         return arrays
 
@@ -264,12 +369,18 @@ def save_run_archive(path, **arrays):
         staged.replace(path)
 
 
-# ---- the order test ----
+# %%
+############################
+### The order test
+############################
+
 
 def target_sequence(task):
     """Read-out labels of the target spikes in time order."""
     times = np.concatenate([np.asarray(t) for t in task.t_star])
-    labels = np.concatenate([np.full(len(t), readout) for readout, t in enumerate(task.t_star)])
+    labels = np.concatenate(
+        [np.full(len(t), readout) for readout, t in enumerate(task.t_star)]
+    )
     return labels[np.argsort(times, kind="stable")].tolist()
 
 
@@ -287,7 +398,10 @@ def edit_distance(first, second):
     for i, a in enumerate(first, 1):
         previous, row[0] = row[0], i
         for j, b in enumerate(second, 1):
-            previous, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, previous + (a != b))
+            previous, row[j] = (
+                row[j],
+                min(row[j] + 1, row[j - 1] + 1, previous + (a != b)),
+            )
     return row[-1]
 
 

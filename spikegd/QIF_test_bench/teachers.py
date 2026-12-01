@@ -18,6 +18,7 @@ trials with the exact gradient and corrects the rule's state, then the student r
 
 Hyper-parameters are fields; a teacher is a new object, e.g. PerturbationTeacher(n_corrections=5, copies=16).
 """
+
 from dataclasses import dataclass
 
 import jax
@@ -31,13 +32,19 @@ from .rules import Teacher
 def phase_start(teacher, trainer, teacher_state):
     """On a student copy: the teacher starts the phase from the student's params and optimizer state."""
     if teacher.on_student_copy:
-        return dict(teacher_state, params=trainer.params, optimizer_state=trainer.optimizer_state)
+        return dict(
+            teacher_state,
+            params=trainer.params,
+            optimizer_state=trainer.optimizer_state,
+        )
     return teacher_state
 
 
-# =====================================================================================================================
-# Perturbation teacher
-# =====================================================================================================================
+# %%
+############################
+### Perturbation teacher
+############################
+
 
 @dataclass
 class PerturbationTeacher(Teacher):
@@ -54,6 +61,7 @@ class PerturbationTeacher(Teacher):
     on_student_copy   start every phase from the student's weights ("+copy")
     channel           the output channel (column of B) the teacher sets
     """
+
     n_corrections: int = 5
     branch_trials: int = 3
     branch_fraction: float = 0.0
@@ -80,53 +88,105 @@ class PerturbationTeacher(Teacher):
 
     def branch_count(self, phase_length):
         if self.branch_fraction > 0:
-            return min(phase_length, max(1, int(round(self.branch_fraction * phase_length))))
+            return min(
+                phase_length, max(1, int(round(self.branch_fraction * phase_length)))
+            )
         return min(phase_length, self.branch_trials)
 
     def _branch_step(self, trainer, teacher_state, sample):
         """One trial for every branch (vmapped): the exact gradient on its own (perturbed or clean) trial."""
         key = float(sample.T)
         if key not in teacher_state["branch_steps"]:
-            noisy = jax.value_and_grad(lambda params, spikes, read_at, y_star, xi: trainer.oracle._loss(
-                trainer.net.output(params, _simulate(trainer, params, spikes, sample.T, xi), read_at), y_star))
+            noisy = jax.value_and_grad(
+                lambda params, spikes, read_at, y_star, xi: trainer.oracle._loss(
+                    trainer.net.output(
+                        params,
+                        _simulate(trainer, params, spikes, sample.T, xi),
+                        read_at,
+                    ),
+                    y_star,
+                )
+            )
 
             def one(params, optimizer_state, spikes, read_at, y_star, xi):
                 loss, grads = noisy(params, spikes, read_at, y_star, xi)
-                params, optimizer_state = trainer.update_unjitted(params, optimizer_state, grads)
+                params, optimizer_state = trainer.update_unjitted(
+                    params, optimizer_state, grads
+                )
                 return params, optimizer_state, loss
-            teacher_state["branch_steps"][key] = jax.jit(jax.vmap(one, in_axes=(0, 0, None, None, None, 0)))
+
+            teacher_state["branch_steps"][key] = jax.jit(
+                jax.vmap(one, in_axes=(0, 0, None, None, None, 0))
+            )
         return teacher_state["branch_steps"][key]
 
     def run_phase(self, trainer, trial_indices, rule_state, teacher_state, rng):
         teacher_state = phase_start(self, trainer, teacher_state)
-        params, optimizer_state = teacher_state["params"], teacher_state["optimizer_state"]
+        params, optimizer_state = (
+            teacher_state["params"],
+            teacher_state["optimizer_state"],
+        )
         n_trials = len(trial_indices)
-        chosen = set(rng.choice(n_trials, size=self.branch_count(n_trials), replace=False).tolist())
+        chosen = set(
+            rng.choice(
+                n_trials, size=self.branch_count(n_trials), replace=False
+            ).tolist()
+        )
         branches, n_branches, teacher_losses = None, 0, []
         for position, index in enumerate(trial_indices):
             sample = trainer.sample(index)
             if position in chosen:
-                copies = jax.tree_util.tree_map(lambda leaf: jnp.broadcast_to(leaf, (self.copies,) + leaf.shape),
-                                                (params, optimizer_state))
-                branches = copies if branches is None else jax.tree_util.tree_map(
-                    lambda old, new: jnp.concatenate([old, new]), branches, copies)
+                copies = jax.tree_util.tree_map(
+                    lambda leaf: jnp.broadcast_to(leaf, (self.copies,) + leaf.shape),
+                    (params, optimizer_state),
+                )
+                branches = (
+                    copies
+                    if branches is None
+                    else jax.tree_util.tree_map(
+                        lambda old, new: jnp.concatenate([old, new]), branches, copies
+                    )
+                )
                 n_branches += self.copies
             if branches is not None:
                 # as in qif_bench: a chosen trial is perturbed for every branch (new and old), the others are clean
                 shape = (n_branches, trainer.K, trainer.net.n_neurons)
-                xi = self.sigma * rng.normal(size=shape) if position in chosen else np.zeros(shape)
+                xi = (
+                    self.sigma * rng.normal(size=shape)
+                    if position in chosen
+                    else np.zeros(shape)
+                )
                 step = self._branch_step(trainer, teacher_state, sample)
-                branch_params, branch_optimizer, _ = step(branches[0], branches[1], trainer.oracle.merged(sample),
-                                                          jnp.asarray(sample.read_at), sample.y_star, jnp.asarray(xi))
+                branch_params, branch_optimizer, _ = step(
+                    branches[0],
+                    branches[1],
+                    trainer.oracle.merged(sample),
+                    jnp.asarray(sample.read_at),
+                    sample.y_star,
+                    jnp.asarray(xi),
+                )
                 branches = (branch_params, branch_optimizer)
-            params, optimizer_state, loss = trainer.exact_step(params, optimizer_state, sample)
+            params, optimizer_state, loss = trainer.exact_step(
+                params, optimizer_state, sample
+            )
             teacher_losses.append(loss)
-        teacher_state = dict(teacher_state, params=params, optimizer_state=optimizer_state)
+        teacher_state = dict(
+            teacher_state, params=params, optimizer_state=optimizer_state
+        )
 
-        samples = self.samples(trainer, branches, n_branches, trainer.sample(trial_indices[-1]))
-        B, (mean, spread) = self.draw_B(samples, rule_state["B"], teacher_state["b_norm"], rng)
-        info = dict(teacher_loss=float(np.mean(teacher_losses[-max(1, n_trials // 10):])), n_branches=n_branches,
-                    B=np.asarray(B), B_mean=mean, B_se=spread)
+        samples = self.samples(
+            trainer, branches, n_branches, trainer.sample(trial_indices[-1])
+        )
+        B, (mean, spread) = self.draw_B(
+            samples, rule_state["B"], teacher_state["b_norm"], rng
+        )
+        info = dict(
+            teacher_loss=float(np.mean(teacher_losses[-max(1, n_trials // 10) :])),
+            n_branches=n_branches,
+            B=np.asarray(B),
+            B_mean=mean,
+            B_se=spread,
+        )
         return dict(rule_state, B=B), teacher_state, info
 
     def samples(self, trainer, branches, n_branches, sample):
@@ -134,27 +194,46 @@ class PerturbationTeacher(Teacher):
         net, out = trainer.net, {}
         if branches is None:
             return out
-        w_out = np.asarray(branches[0]["w_out"])                                   # (n_branches, n_out, k)
+        w_out = np.asarray(branches[0]["w_out"])  # (n_branches, n_out, k)
         for column, neuron in enumerate(net.readout_neurons):
             out[int(neuron)] = w_out[:, self.channel, column]
-        if self.hidden != "credit" or len(net.hidden_neurons) + len(net.input_neurons) == 0:
+        if (
+            self.hidden != "credit"
+            or len(net.hidden_neurons) + len(net.input_neurons) == 0
+        ):
             return out
-        others = [int(n) for n in range(net.n_neurons) if n not in set(net.readout_neurons.tolist())]
+        others = [
+            int(n)
+            for n in range(net.n_neurons)
+            if n not in set(net.readout_neurons.tolist())
+        ]
         ratios = {neuron: [] for neuron in others}
         for branch in range(n_branches):
-            branch_params = jax.tree_util.tree_map(lambda leaf: leaf[branch], branches[0])
+            branch_params = jax.tree_util.tree_map(
+                lambda leaf: leaf[branch], branches[0]
+            )
             credit, ok = trainer.oracle.spike_credit(branch_params, sample)
             y, events = trainer.oracle.forward(branch_params, sample)
             _, dloss_dy = trainer.oracle.loss_and_dloss_dy(y, sample)
-            ell = np.asarray(trainer.rule.learning_signals(net, events, jnp.asarray(sample.read_at), dloss_dy))
+            ell = np.asarray(
+                trainer.rule.learning_signals(
+                    net, events, jnp.asarray(sample.read_at), dloss_dy
+                )
+            )
             ell = ell[:, self.channel]
-            credit, ok, neuron = np.asarray(credit), np.asarray(ok), np.asarray(events[2])
+            credit, ok, neuron = (
+                np.asarray(credit),
+                np.asarray(ok),
+                np.asarray(events[2]),
+            )
             largest = np.max(np.abs(ell[ok])) if ok.any() else 0.0
             for hidden in others:
                 keep = ok & (neuron == hidden) & (np.abs(ell) > self.ell_min * largest)
                 ratios[hidden].append(credit[keep] / ell[keep])
         for hidden in others:
-            out[hidden] = np.concatenate(ratios[hidden]) if ratios[hidden] else np.zeros(0)
+            out[hidden] = (
+                np.concatenate(ratios[hidden]) if ratios[hidden] else np.zeros(0)
+            )
         return out
 
     def location_spread(self, values):
@@ -177,8 +256,11 @@ class PerturbationTeacher(Teacher):
         for neuron, values in samples.items():
             if len(values) >= 2:
                 mean[neuron], spread[neuron] = self.location_spread(values)
-                B_new[neuron, self.channel] = (rng.normal(mean[neuron], spread[neuron]) if self.pick == "draw"
-                                               else mean[neuron])
+                B_new[neuron, self.channel] = (
+                    rng.normal(mean[neuron], spread[neuron])
+                    if self.pick == "draw"
+                    else mean[neuron]
+                )
         if self.rescale:
             B_new = B_new / max(np.linalg.norm(B_new), 1e-30) * b_norm
         return jnp.asarray(B_new), (mean, spread)
@@ -188,9 +270,11 @@ def _simulate(trainer, params, spikes, T, xi_b):
     return simulate_kicked(trainer.net, params, spikes, T, trainer.K, xi_b=xi_b)
 
 
-# =====================================================================================================================
-# Fitting teacher (H1)
-# =====================================================================================================================
+# %%
+############################
+### Fitting teacher (H1)
+############################
+
 
 @dataclass
 class FittingTeacher(Teacher):
@@ -206,6 +290,7 @@ class FittingTeacher(Teacher):
                       the reported cosines (fitting.py: BLOCK = 50)
     on_student_copy   start every phase from the student's weights
     """
+
     n_corrections: int = 5
     record_every: int = 1
     n_max_spikes: int = 8
@@ -231,7 +316,10 @@ class FittingTeacher(Teacher):
 
     def run_phase(self, trainer, trial_indices, rule_state, teacher_state, rng):
         teacher_state = phase_start(self, trainer, teacher_state)
-        params, optimizer_state = teacher_state["params"], teacher_state["optimizer_state"]
+        params, optimizer_state = (
+            teacher_state["params"],
+            teacher_state["optimizer_state"],
+        )
         recordings = teacher_state["recordings"] if self.accumulate else []
         local_state = {key: value for key, value in rule_state.items() if key != "fit"}
         teacher_losses = []
@@ -241,12 +329,24 @@ class FittingTeacher(Teacher):
                 recording = self.record(trainer, params, sample, local_state)
                 if all(np.all(np.isfinite(value)) for value in recording.values()):
                     recordings.append(recording)
-            params, optimizer_state, loss = trainer.exact_step(params, optimizer_state, sample)
+            params, optimizer_state, loss = trainer.exact_step(
+                params, optimizer_state, sample
+            )
             teacher_losses.append(loss)
         fit, report = self.fit(trainer, recordings)
-        teacher_state = dict(teacher_state, params=params, optimizer_state=optimizer_state, recordings=recordings)
-        info = dict(teacher_loss=float(np.mean(teacher_losses[-max(1, len(trial_indices) // 10):])),
-                    n_recordings=len(recordings), **report)
+        teacher_state = dict(
+            teacher_state,
+            params=params,
+            optimizer_state=optimizer_state,
+            recordings=recordings,
+        )
+        info = dict(
+            teacher_loss=float(
+                np.mean(teacher_losses[-max(1, len(trial_indices) // 10) :])
+            ),
+            n_recordings=len(recordings),
+            **report,
+        )
         return dict(rule_state, fit=fit), teacher_state, info
 
     def record(self, trainer, params, sample, local_state):
@@ -255,7 +355,9 @@ class FittingTeacher(Teacher):
         net, rule, n_max = trainer.net, trainer.rule, self.n_max_spikes
         y, events = trainer.oracle.forward(params, sample)
         _, dloss_dy = trainer.oracle.loss_and_dloss_dy(y, sample)
-        grads_local, pieces = rule._core(net)(params, events, jnp.asarray(sample.read_at), dloss_dy, local_state)
+        grads_local, pieces = rule._core(net)(
+            params, events, jnp.asarray(sample.read_at), dloss_dy, local_state
+        )
         _, grads_exact = trainer.oracle.value_grad(params, sample)
         pieces = {key: np.asarray(value) for key, value in pieces.items()}
         n_sources = pieces["s"].shape[1]
@@ -270,7 +372,10 @@ class FittingTeacher(Teacher):
                 DL[readout_column[neuron], d] = pieces["direct"][k]
 
         def rows(grads):
-            return np.concatenate([np.asarray(grads["weights_net"]), np.asarray(grads["weights_in"])], 1)
+            return np.concatenate(
+                [np.asarray(grads["weights_net"]), np.asarray(grads["weights_in"])], 1
+            )
+
         return dict(s=s, w=w, DL=DL, local=rows(grads_local), G=rows(grads_exact))
 
     def fit(self, trainer, recordings):
@@ -278,11 +383,11 @@ class FittingTeacher(Teacher):
         local_rules/fitting.py: the recordings are cut into alternating blocks of held_out_block; the even blocks
         are fitted, the odd ones held out for the reported cosines."""
         net, n_max = trainer.net, self.n_max_spikes
-        s = np.stack([r["s"] for r in recordings])             # (R, N, n_max, S)
-        w = np.stack([r["w"] for r in recordings])             # (R, N, n_max)
-        DL = np.stack([r["DL"] for r in recordings])           # (R, n_readout, n_max)
-        local = np.stack([r["local"] for r in recordings])     # (R, N, S)
-        G = np.stack([r["G"] for r in recordings])             # (R, N, S)
+        s = np.stack([r["s"] for r in recordings])  # (R, N, n_max, S)
+        w = np.stack([r["w"] for r in recordings])  # (R, N, n_max)
+        DL = np.stack([r["DL"] for r in recordings])  # (R, n_readout, n_max)
+        local = np.stack([r["local"] for r in recordings])  # (R, N, S)
+        G = np.stack([r["G"] for r in recordings])  # (R, N, S)
         n_recordings, n_neurons, _, n_sources = s.shape
         n_readout = DL.shape[1]
         readout_column = np.asarray(net.readout_column)
@@ -292,36 +397,60 @@ class FittingTeacher(Teacher):
         theta_A = np.zeros((n_neurons, n_max, n_sources, n_sources))
         theta_C = np.zeros((n_neurons, n_max, n_readout, n_max))
         if self.weight_trials == "target_norm":
-            norms = np.linalg.norm(G[:, net.readout_neurons].reshape(n_recordings, -1), axis=1)
+            norms = np.linalg.norm(
+                G[:, net.readout_neurons].reshape(n_recordings, -1), axis=1
+            )
             q = 1.0 / np.maximum(norms, 1e-30) ** 2
         else:
             q = np.ones(n_recordings)
         cos_local, cos_fit = {}, {}
         for i in range(n_neurons):
             is_readout = readout_column[i] >= 0
-            target = G[:, i] - local[:, i]                                          # (R, S)
-            parts = []                                                              # (kind, features, ridge)
+            target = G[:, i] - local[:, i]  # (R, S)
+            parts = []  # (kind, features, ridge)
             if is_readout and self.use_A:
-                features = np.einsum("rd,rdq,jp->rjdpq", w[:, i], s[:, i], np.eye(n_sources))
-                parts.append(("A", features.reshape(n_recordings, n_sources, -1), self.ridge_A))
-            credited = [m for m in range(n_readout) if not (is_readout and m == readout_column[i])]
+                features = np.einsum(
+                    "rd,rdq,jp->rjdpq", w[:, i], s[:, i], np.eye(n_sources)
+                )
+                parts.append(
+                    ("A", features.reshape(n_recordings, n_sources, -1), self.ridge_A)
+                )
+            credited = [
+                m
+                for m in range(n_readout)
+                if not (is_readout and m == readout_column[i])
+            ]
             if credited and (self.use_C if is_readout else self.use_C_off):
-                features = np.einsum("rmc,rdj->rjdmc", DL[:, credited], s[:, i])     # (R, S, n_max, |m|, n_max)
-                parts.append(("C", features.reshape(n_recordings, n_sources, -1),
-                              self.ridge_C if is_readout else self.ridge_C_off))
+                features = np.einsum(
+                    "rmc,rdj->rjdmc", DL[:, credited], s[:, i]
+                )  # (R, S, n_max, |m|, n_max)
+                parts.append(
+                    (
+                        "C",
+                        features.reshape(n_recordings, n_sources, -1),
+                        self.ridge_C if is_readout else self.ridge_C_off,
+                    )
+                )
             prediction = local[:, i].copy()
             if parts:
                 X = np.concatenate([features for _, features, _ in parts], 2)
-                theta = ridge(X[train], target[train], q[train], [(f.shape[2], r) for _, f, r in parts])
+                theta = ridge(
+                    X[train],
+                    target[train],
+                    q[train],
+                    [(f.shape[2], r) for _, f, r in parts],
+                )
                 prediction = prediction + X @ theta
                 offset = 0
                 for kind, features, _ in parts:
-                    part = theta[offset:offset + features.shape[2]]
+                    part = theta[offset : offset + features.shape[2]]
                     offset += features.shape[2]
                     if kind == "A":
                         theta_A[i] = part.reshape(n_max, n_sources, n_sources)
                     else:
-                        theta_C[i][:, credited] = part.reshape(n_max, len(credited), n_max)
+                        theta_C[i][:, credited] = part.reshape(
+                            n_max, len(credited), n_max
+                        )
             cos_local[i] = median_cos(G[test, i], local[test, i])
             cos_fit[i] = median_cos(G[test, i], prediction[test])
         fit = dict(theta_A=jnp.asarray(theta_A), theta_C=jnp.asarray(theta_C))
@@ -333,27 +462,42 @@ def ridge(X, Y, q, blocks):
     X (R, S, P), Y (R, S), blocks = [(size, ridge), ...] in the order of P. Columns that are zero in every
     recording (spikes that never happen) get theta = 0."""
     n_rows = X.shape[1]
-    flat_X, flat_Y, flat_q = X.reshape(-1, X.shape[2]), Y.reshape(-1), np.repeat(q, n_rows)
+    flat_X, flat_Y, flat_q = (
+        X.reshape(-1, X.shape[2]),
+        Y.reshape(-1),
+        np.repeat(q, n_rows),
+    )
     normal = flat_X.T @ (flat_q[:, None] * flat_X)
     diagonal = np.diag(normal)
     penalty, offset = [], 0
     for size, strength in blocks:
-        used = diagonal[offset:offset + size]
+        used = diagonal[offset : offset + size]
         used = used[used > 0]
         penalty.append(np.full(size, strength * (used.mean() if len(used) else 0.0)))
         offset += size
     active = diagonal > 0
     theta = np.zeros(X.shape[2])
     if active.any():
-        system = normal[np.ix_(active, active)] + np.diag(np.concatenate(penalty)[active])
-        theta[active] = np.linalg.lstsq(system, (flat_X.T @ (flat_q * flat_Y))[active], rcond=None)[0]
+        system = normal[np.ix_(active, active)] + np.diag(
+            np.concatenate(penalty)[active]
+        )
+        theta[active] = np.linalg.lstsq(
+            system, (flat_X.T @ (flat_q * flat_Y))[active], rcond=None
+        )[0]
     return theta
 
 
 def median_cos(exact, estimate):
     """Median over recordings of cos(exact row, estimated row) (rows with a zero norm left out)."""
-    norm_exact, norm_estimate = np.linalg.norm(exact, axis=1), np.linalg.norm(estimate, axis=1)
+    norm_exact, norm_estimate = (
+        np.linalg.norm(exact, axis=1),
+        np.linalg.norm(estimate, axis=1),
+    )
     ok = (norm_exact > 0) & (norm_estimate > 0)
     if not ok.any():
         return float("nan")
-    return float(np.median(np.sum(exact * estimate, 1)[ok] / (norm_exact[ok] * norm_estimate[ok])))
+    return float(
+        np.median(
+            np.sum(exact * estimate, 1)[ok] / (norm_exact[ok] * norm_estimate[ok])
+        )
+    )

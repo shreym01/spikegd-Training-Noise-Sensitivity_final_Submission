@@ -11,15 +11,25 @@ from pathlib import Path
 
 import numpy as np
 
-from .simulation import H, PI, groups, jac, map_out_out, qr_accumulate, r1_outputs, simulate, tsp
+from .simulation import (
+    PI,
+    H,
+    groups,
+    jac,
+    map_out_out,
+    qr_accumulate,
+    r1_outputs,
+    simulate,
+    tsp,
+)
+
+# %%
+############################
+### Report sections
+############################
 
 
-# ---- Report sections ----
-
-
-def write_section(
-    key: str, title: str, content: str, output_path: str | Path
-) -> None:
+def write_section(key: str, title: str, content: str, output_path: str | Path) -> None:
     """Replace one report section, keeping all other results intact."""
     path = Path(output_path)
     start, end = f"<!-- {key}_START -->", f"<!-- {key}_END -->"
@@ -41,10 +51,15 @@ def capture_results(key: str, title: str, output_path: str | Path) -> Iterator[N
     buffer = StringIO()
     with redirect_stdout(buffer):
         yield
-    write_section(key, title, f"```text\n{buffer.getvalue().rstrip()}\n```", output_path)
+    write_section(
+        key, title, f"```text\n{buffer.getvalue().rstrip()}\n```", output_path
+    )
 
 
-# ---- Simulator and capacity bounds ----
+# %%
+############################
+### Simulator and capacity bounds
+############################
 
 
 def check_simulator() -> None:
@@ -173,7 +188,10 @@ def check_weight_bounds() -> None:
             )
 
 
-# ---- Finite-difference and cross-implementation checks ----
+# %%
+############################
+### Finite-difference and cross-implementation checks
+############################
 
 
 def run_gradient_checks(output_path: str | Path | None = None) -> list[dict]:
@@ -252,7 +270,9 @@ def _run_gradient_checks(output_path: str | Path | None) -> list[dict]:
             max_abs=float(err.max()) if err.size else float("nan"),
             max_rel=float(rel.max()) if rel.size else float("nan"),
             tol=tol,
-            ok=bool(rel.size and rel.max() <= tol and (nonfinite == 0 or allow_nonfinite)),
+            ok=bool(
+                rel.size and rel.max() <= tol and (nonfinite == 0 or allow_nonfinite)
+            ),
             note=note,
             expected_fail=expected_fail,
         )
@@ -263,16 +283,13 @@ def _run_gradient_checks(output_path: str | Path | None) -> list[dict]:
         )
         return r
 
-
     def M(x: float) -> mp.mpf:
         return mp.mpf(float(x))
-
 
     def mpd(
         fun: Callable, x: float
     ) -> float:  # 50-digit derivative of a scalar function at x
         return float(mp.diff(fun, M(x)))
-
 
     def sample(br: str, need_spike: bool = False) -> tuple[float, float, float]:
         while True:

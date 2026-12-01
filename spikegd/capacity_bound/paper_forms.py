@@ -408,7 +408,10 @@ def continuation(Bk: float, wj: float, d: float) -> bool:  # Prop. 6: (A) or (B)
     return (Bk > np.pi**2) or (Bk * np.exp(-2 * d) + wj > np.pi**2)
 
 
-# ---- Analytic RTRL ----
+# %%
+############################
+### Analytic RTRL
+############################
 
 
 def single_neuron(

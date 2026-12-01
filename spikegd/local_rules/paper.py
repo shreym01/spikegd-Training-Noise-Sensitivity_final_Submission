@@ -7,8 +7,6 @@ trains exact, local, and fitted rules, and computes rate and reproduction statis
 import json
 import time
 
-from . import config as C  # Set JAX defaults before importing it.
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -17,10 +15,19 @@ from jax import lax, random
 
 from spikegd.utils.rnn import init_input, init_target, init_weights, outfn
 
-from .gradients import make_fast_grad, make_lyapunov, make_neuron, make_spike_counts, w_to_weights_net
+from . import config as C
+from .gradients import (
+    make_fast_grad,
+    make_lyapunov,
+    make_neuron,
+    make_spike_counts,
+    w_to_weights_net,
+)
 
-
-# ---- Task and perturbations ----
+# %%
+############################
+### Task and perturbations
+############################
 
 
 def make_task(cfg=C.TASK):
@@ -29,9 +36,15 @@ def make_task(cfg=C.TASK):
     key, spikes_in = init_input(key, cfg)
     key, t_targets = init_target(key, cfg)
     N = cfg["N"]
-    return {"cfg": dict(cfg), "spikes_in": spikes_in, "weights_in": init_weights(cfg), "t_targets": t_targets,
-            "w0": jnp.zeros((N, N - 1)), "x0": jnp.zeros((2, N)),
-            "denom": float(sum(len(t) for t in t_targets))}
+    return {
+        "cfg": dict(cfg),
+        "spikes_in": spikes_in,
+        "weights_in": init_weights(cfg),
+        "t_targets": t_targets,
+        "w0": jnp.zeros((N, N - 1)),
+        "x0": jnp.zeros((2, N)),
+        "denom": float(sum(len(t) for t in t_targets)),
+    }
 
 
 def fresh_input(task, k):
@@ -46,8 +59,12 @@ def loss_from_outputs(t_outs, t_targets, denom):
     """Relative squared error; the last entry (1.1 T) counts only while the output comes before it."""
     total = 0.0
     for t_out, t_target in zip(t_outs, t_targets):
-        total = total + jnp.sum(((t_out[:-1] - t_target[:-1]) / (t_target[:-1] + 2)) ** 2)
-        total = total + ((t_out[-1] - t_target[-1]) / (t_target[-1] + 2)) ** 2 * (t_out[-1] < t_target[-1])
+        total = total + jnp.sum(
+            ((t_out[:-1] - t_target[:-1]) / (t_target[:-1] + 2)) ** 2
+        )
+        total = total + ((t_out[-1] - t_target[-1]) / (t_target[-1] + 2)) ** 2 * (
+            t_out[-1] < t_target[-1]
+        )
     return total / denom
 
 
@@ -56,7 +73,9 @@ def make_loss(task, neuron):
     cfg = task["cfg"]
 
     def loss(p, spikes):
-        out = neuron.event(p[1], w_to_weights_net(p[0]), task["weights_in"], spikes, cfg)
+        out = neuron.event(
+            p[1], w_to_weights_net(p[0]), task["weights_in"], spikes, cfg
+        )
         t_outs = outfn(neuron, out, [p[0], p[1]], task["t_targets"], cfg)
         return loss_from_outputs(t_outs, task["t_targets"], task["denom"])
 
@@ -102,7 +121,10 @@ def make_runs(task, case, levels=C.LEVELS, n_seeds=C.N_SEEDS):
     return stacked, jnp.stack(w0s), x0, np.array(level), np.array(seed)
 
 
-# ---- Training rules ----
+# %%
+############################
+### Training rules
+############################
 
 
 def exact(task, neuron):
@@ -122,15 +144,25 @@ def load_fit(path, task):
         fit = json.load(stream)
     n_out = [len(t) for t in task["t_targets"]]
     if list(fit["n_outputs"]) != n_out:
-        raise SystemExit(f"{path} was fitted for target counts {fit['n_outputs']}, this task has {n_out}: refit first.")
+        raise SystemExit(
+            f"{path} was fitted for target counts {fit['n_outputs']}, this task has {n_out}: refit first."
+        )
     return fit
 
 
 def fitted(task, neuron, fit):
     """Local trace mixed by A, plus the cross-target C and the off-target C_off (or a fixed signal)."""
     fixed = np.array(fit["offtarget_fixed"]) if "offtarget_fixed" in fit else None
-    g = make_fast_grad(neuron, task, task["cfg"]["Ntar"], "trace", spike_mix=np.array(fit["spike_mix"]),
-                       cross=np.array(fit["cross"]), offtarget=np.array(fit["offtarget"]), offtarget_fixed=fixed)
+    g = make_fast_grad(
+        neuron,
+        task,
+        task["cfg"]["Ntar"],
+        "trace",
+        spike_mix=np.array(fit["spike_mix"]),
+        cross=np.array(fit["cross"]),
+        offtarget=np.array(fit["offtarget"]),
+        offtarget_fixed=fixed,
+    )
     return lambda p, spikes: g(p[0], p[1], spikes)
 
 
@@ -142,7 +174,10 @@ def make_rule(name, task, neuron, fit_path=None):
     return fitted(task, neuron, load_fit(fit_path, task))
 
 
-# ---- Training and saved runs ----
+# %%
+############################
+### Training and saved runs
+############################
 
 
 def make_optimizer():
@@ -159,7 +194,14 @@ def row_cosine(g, G):
     return jnp.where(den > 0, num / jnp.where(den > 0, den, 1.0), jnp.nan)
 
 
-def make_trainer(task, neuron, rule, with_lyapunov=True, n_trials=C.N_TRIALS, probe_every=C.PROBE_EVERY):
+def make_trainer(
+    task,
+    neuron,
+    rule,
+    with_lyapunov=True,
+    n_trials=C.N_TRIALS,
+    probe_every=C.PROBE_EVERY,
+):
     """train(spikes, w0, x0) -> record of one run; vmap over runs."""
     exact_rule = exact(task, neuron)
     spike_counts = make_spike_counts(task, neuron)
@@ -186,19 +228,34 @@ def make_trainer(task, neuron, rule, with_lyapunov=True, n_trials=C.N_TRIALS, pr
             loss, g = rule(p, spikes)
             counts = spike_counts(p[0], p[1], spikes)
             updates, opt_state = optim.update(g, opt_state)
-            return (optax.apply_updates(p, updates), opt_state), (loss, counts, row_norms(g))
+            return (optax.apply_updates(p, updates), opt_state), (
+                loss,
+                counts,
+                row_norms(g),
+            )
 
         def block(carry, _):
             probed = probe(carry[0], spikes)
             carry, per_trial = lax.scan(one_trial, carry, None, length=probe_every)
             return carry, (per_trial, probed)
 
-        (p_end, _), (per_trial, probed) = lax.scan(block, (p0, optim.init(p0)), None, length=n_trials // probe_every)
+        (p_end, _), (per_trial, probed) = lax.scan(
+            block, (p0, optim.init(p0)), None, length=n_trials // probe_every
+        )
         last = probe(p_end, spikes)
-        flat = lambda a: a.reshape((-1,) + a.shape[2:])  # noqa: E731
-        append = lambda a, b: jnp.concatenate([a, b[None]])  # noqa: E731
+
+        def flat(a):
+            return a.reshape((-1,) + a.shape[2:])
+
+        def append(a, b):
+            return jnp.concatenate([a, b[None]])
+
         keys = ("theta", "cos", "gnorm_exact", "lyap", "lyap_block", "n_events")
-        out = {"loss": flat(per_trial[0]), "counts": flat(per_trial[1]), "gnorm": flat(per_trial[2])}
+        out = {
+            "loss": flat(per_trial[0]),
+            "counts": flat(per_trial[1]),
+            "gnorm": flat(per_trial[2]),
+        }
         out.update({k: append(a, b) for k, a, b in zip(keys, probed, last)})
         return out
 
@@ -217,21 +274,41 @@ def train_case(case, rule_name, fit_name=None, with_lyapunov=True):
     rule = make_rule(rule_name, task, neuron, fit_path)
     spikes, w0, x0, level, seed = make_runs(task, case)
     t0 = time.time()
-    record = jax.jit(jax.vmap(make_trainer(task, neuron, rule, with_lyapunov)))(spikes, w0, x0)
-    r = "exact" if rule_name == "exact" else "local" if rule_name == "local" else "fitted"
-    out = {f"{r}_{k}": np.asarray(v).astype(np.int16) if k == "counts" else np.asarray(v) for k, v in record.items()}
-    out.update(level=level, seed=seed, probe_trials=np.arange(0, C.N_TRIALS + 1, C.PROBE_EVERY),
-               args=json.dumps({"case": case, "rule": rule_name, "fit": fit_name, "trials": C.N_TRIALS}))
+    record = jax.jit(jax.vmap(make_trainer(task, neuron, rule, with_lyapunov)))(
+        spikes, w0, x0
+    )
+    r = (
+        "exact"
+        if rule_name == "exact"
+        else "local"
+        if rule_name == "local"
+        else "fitted"
+    )
+    out = {
+        f"{r}_{k}": np.asarray(v).astype(np.int16) if k == "counts" else np.asarray(v)
+        for k, v in record.items()
+    }
+    out.update(
+        level=level,
+        seed=seed,
+        probe_trials=np.arange(0, C.N_TRIALS + 1, C.PROBE_EVERY),
+        args=json.dumps(
+            {"case": case, "rule": rule_name, "fit": fit_name, "trials": C.N_TRIALS}
+        ),
+    )
     path = out_path(case, rule_name, fit_name)
     path.parent.mkdir(parents=True, exist_ok=True)
     np.savez(path, **out)
-    final = out[f"{r}_loss"][:, -C.LAST:].mean(1)
+    final = out[f"{r}_loss"][:, -C.LAST :].mean(1)
     for v in sorted(set(level)):
         print(f"  level {v:<5g} final loss {final[level == v].mean():.3e}", flush=True)
     print(f"  -> {path} ({time.time() - t0:.0f}s)", flush=True)
 
 
-# ---- Recordings and ridge fits ----
+# %%
+############################
+### Recordings and ridge fits
+############################
 
 
 def recording_path(k):
@@ -242,8 +319,16 @@ def record_exact_run(spikes_in, path, n_trials=C.N_TRIALS, stride=C.RECORD_STRID
     """Train with the exact gradient on one input and record the pieces the fit needs."""
     task, neuron = make_task(), make_neuron()
     loss = make_loss(task, neuron)
-    pieces = jax.jit(make_fast_grad(neuron, task, task["cfg"]["Ntar"], "trace",
-                                    n_hidden_spikes=C.N_HIDDEN_SPIKES, return_pieces=True))
+    pieces = jax.jit(
+        make_fast_grad(
+            neuron,
+            task,
+            task["cfg"]["Ntar"],
+            "trace",
+            n_hidden_spikes=C.N_HIDDEN_SPIKES,
+            return_pieces=True,
+        )
+    )
     optim = make_optimizer()
 
     @jax.jit
@@ -266,7 +351,10 @@ def record_exact_run(spikes_in, path, n_trials=C.N_TRIALS, stride=C.RECORD_STRID
             rec["G"].append(np.asarray(g))
             rec["trial"].append(n)
         if n % 1000 == 0:
-            print(f"  trial {n:6d}  loss {float(value):.4e}  ({time.time() - t0:.0f}s)", flush=True)
+            print(
+                f"  trial {n:6d}  loss {float(value):.4e}  ({time.time() - t0:.0f}s)",
+                flush=True,
+            )
     path.parent.mkdir(parents=True, exist_ok=True)
     np.savez(path, **{k: np.array(v) for k, v in rec.items()}, stride=stride)
 
@@ -287,12 +375,18 @@ def load_recordings(n_inputs):
     parts = []
     for k in range(n_inputs):
         if not recording_path(k).exists():
-            raise FileNotFoundError(f"{recording_path(k)} is missing. Run Record exact-gradient runs in the notebook.")
+            raise FileNotFoundError(
+                f"{recording_path(k)} is missing. Run Record exact-gradient runs in the notebook."
+            )
         parts.append(dict(np.load(recording_path(k))))
-    return {key: np.concatenate([d[key] for d in parts]) for key in ("DL", "EL", "EH", "G", "trial")}
+    return {
+        key: np.concatenate([d[key] for d in parts])
+        for key in ("DL", "EL", "EH", "G", "trial")
+    }
 
 
-# ---------------- least squares ----------------
+### Least squares
+
 
 def ridge(X, Y, q, penalty):
     """argmin sum_n q_n |Y_n - X_n theta|^2 + sum penalty * theta^2, X (S, P, D), Y (S, P)."""
@@ -312,7 +406,9 @@ def metrics(E, P):
     ne = np.linalg.norm(E, axis=1)
     ok = ne > 0
     rel = np.linalg.norm(E - P, axis=1)[ok] / ne[ok]
-    cos = np.sum(E * P, 1)[ok] / (ne[ok] * np.maximum(np.linalg.norm(P, axis=1)[ok], 1e-30))
+    cos = np.sum(E * P, 1)[ok] / (
+        ne[ok] * np.maximum(np.linalg.norm(P, axis=1)[ok], 1e-30)
+    )
     return float(np.median(rel)), float(np.median(cos))
 
 
@@ -323,11 +419,14 @@ def trial_weights(cfg, G, ntar, i):
     if cfg["q"] is False:
         return np.ones(len(G))
     nr = np.linalg.norm(G[:, i], axis=1)
-    ok = nr > 1e-3 * np.median(nr[nr > 0]) if np.any(nr > 0) else np.zeros_like(nr, bool)
+    ok = (
+        nr > 1e-3 * np.median(nr[nr > 0]) if np.any(nr > 0) else np.zeros_like(nr, bool)
+    )
     return np.where(ok, 1.0 / np.where(ok, nr, 1.0) ** 2, 0.0)
 
 
-# ---------------- the fit ----------------
+### The fit
+
 
 def fit_target_row(cfg, d, i, ns, ntar, train, test, q):
     """A (mixing of the traces into i) and C (errors of the other targets) for target row i."""
@@ -344,13 +443,26 @@ def fit_target_row(cfg, d, i, ns, ntar, train, test, q):
         blocks.append(np.einsum("skp,jq->sjkpq", F, np.eye(N1)).reshape(S, N1, -1))
         kinds.append("A")
     if cfg["C"] and cfg["Cx"] and others:
-        blocks.append(np.concatenate([np.einsum("sa,scj->sjac", DL[:, m, :ns[m]], e).reshape(S, N1, -1)
-                                      for m in others], axis=2))
+        blocks.append(
+            np.concatenate(
+                [
+                    np.einsum("sa,scj->sjac", DL[:, m, : ns[m]], e).reshape(S, N1, -1)
+                    for m in others
+                ],
+                axis=2,
+            )
+        )
         kinds.append("C")
     mix = np.tile(np.eye(N1), (n, 1, 1))
     cross = {}
     if not blocks:
-        return mix, cross, local, metrics(G[test, i], local[test]), metrics(G[test, i], local[test])
+        return (
+            mix,
+            cross,
+            local,
+            metrics(G[test, i], local[test]),
+            metrics(G[test, i], local[test]),
+        )
     X = np.concatenate(blocks, axis=2)
     sizes = [b.shape[2] for b in blocks]
 
@@ -358,24 +470,30 @@ def fit_target_row(cfg, d, i, ns, ntar, train, test, q):
         out, o = [], 0
         for size, kind in zip(sizes, kinds):
             r = cfg["r_A"] if kind == "A" else cfg["r_C"]
-            out.append(np.full(size, r * max(diag[o:o + size].mean(), 1e-300)))
+            out.append(np.full(size, r * max(diag[o : o + size].mean(), 1e-300)))
             o += size
         return np.concatenate(out)
 
     theta = ridge(X[train], (G[:, i] - local)[train], q[train], penalty)
     o = 0
     for size, kind in zip(sizes, kinds):
-        th = theta[o:o + size]
+        th = theta[o : o + size]
         if kind == "A":
             mix = np.eye(N1)[None] + th.reshape(n, N1, N1)
         else:
             oo = 0
             for m in others:
-                cross[m] = th[oo:oo + ns[m] * n].reshape(ns[m], n)
+                cross[m] = th[oo : oo + ns[m] * n].reshape(ns[m], n)
                 oo += ns[m] * n
         o += size
     pred = local + X @ theta
-    return mix, cross, pred, metrics(G[test, i], local[test]), metrics(G[test, i], pred[test])
+    return (
+        mix,
+        cross,
+        pred,
+        metrics(G[test, i], local[test]),
+        metrics(G[test, i], pred[test]),
+    )
 
 
 def fit_offtarget_row(cfg, d, i, ntar, train, q):
@@ -383,9 +501,9 @@ def fit_offtarget_row(cfg, d, i, ntar, train, q):
     DL, EH, G = d["DL"], d["EH"], d["G"]
     S, N1 = len(G), G.shape[2]
     off = [j for j in range(N1 + 1) if j != i]
-    e = EH[:, i - ntar][:, :, off]                       # (S, Kh, N-1)
+    e = EH[:, i - ntar][:, :, off]  # (S, Kh, N-1)
     if cfg["off"] == "fixed":
-        X = np.transpose(e, (0, 2, 1))                   # regressor of S[i, c] is e_i.(t_c)
+        X = np.transpose(e, (0, 2, 1))  # regressor of S[i, c] is e_i.(t_c)
     else:
         X = np.einsum("smc,sdj->sjmcd", DL, e).reshape(S, N1, -1)
     theta = ridge(X[train], G[train, i], q[train], scaled_ridge(cfg["r_C_off"]))
@@ -404,10 +522,12 @@ def fit_config(cfg, d, ns, N, ntar):
     met = {}
     for i in range(ntar):
         q = trial_weights(cfg, d["G"], ntar, i)
-        mix, cross, _, m_local, m_fit = fit_target_row(cfg, d, i, ns, ntar, train, test, q)
-        MIX[i, :ns[i]] = mix
+        mix, cross, _, m_local, m_fit = fit_target_row(
+            cfg, d, i, ns, ntar, train, test, q
+        )
+        MIX[i, : ns[i]] = mix
         for m, c in cross.items():
-            CROSS[m, i, :ns[m], :ns[i]] = c
+            CROSS[m, i, : ns[m], : ns[i]] = c
         met[f"target {i}|local"], met[f"target {i}|fit"] = m_local, m_fit
     pred_off = np.zeros((S, N - ntar, N1))
     for i in range(ntar, N):
@@ -419,9 +539,22 @@ def fit_config(cfg, d, ns, N, ntar):
             else:
                 OFFT[i - ntar] = theta.reshape(ntar, nmax, Kh)
         met[f"off-target {i}"] = metrics(d["G"][test, i], pred_off[test, i - ntar])
-    met["off-target, all rows"] = metrics(d["G"][test, ntar:].reshape(test.sum(), -1), pred_off[test].reshape(test.sum(), -1))
-    out = {"config": cfg, "metrics": met, "spike_mix": MIX.tolist(), "cross": CROSS.tolist(), "offtarget": OFFT.tolist(),
-           "n_outputs": ns, "n_hidden_spikes": int(Kh), "r_A": cfg["r_A"], "r_C": cfg["r_C"], "r_C_off": cfg["r_C_off"]}
+    met["off-target, all rows"] = metrics(
+        d["G"][test, ntar:].reshape(test.sum(), -1),
+        pred_off[test].reshape(test.sum(), -1),
+    )
+    out = {
+        "config": cfg,
+        "metrics": met,
+        "spike_mix": MIX.tolist(),
+        "cross": CROSS.tolist(),
+        "offtarget": OFFT.tolist(),
+        "n_outputs": ns,
+        "n_hidden_spikes": int(Kh),
+        "r_A": cfg["r_A"],
+        "r_C": cfg["r_C"],
+        "r_C_off": cfg["r_C_off"],
+    }
     if cfg["off"] == "fixed":
         out["offtarget_fixed"] = OFFS.tolist()
     return out
@@ -429,9 +562,13 @@ def fit_config(cfg, d, ns, N, ntar):
 
 def configurations():
     """Base, the switches and one sweep per ridge (others at base), as in App. J of the paper."""
-    out = {"base": dict(C.BASE_FIT),
-           "noA": dict(C.BASE_FIT, A=False), "noC": dict(C.BASE_FIT, C=False),
-           "noCx": dict(C.BASE_FIT, Cx=False), "noCoff": dict(C.BASE_FIT, Coff=False)}
+    out = {
+        "base": dict(C.BASE_FIT),
+        "noA": dict(C.BASE_FIT, A=False),
+        "noC": dict(C.BASE_FIT, C=False),
+        "noCx": dict(C.BASE_FIT, Cx=False),
+        "noCoff": dict(C.BASE_FIT, Coff=False),
+    }
     for key, tag in (("r_A", "rA"), ("r_C", "rC"), ("r_C_off", "rCoff")):
         for r in C.RIDGES:
             if r != C.BASE_FIT[key]:
@@ -459,11 +596,17 @@ def fit_all(n_inputs=C.N_FIT_INPUTS, force=False):
         with path.open("w") as stream:
             json.dump(out, stream)
         m = out["metrics"]
-        print(f"  {name:<20} target cos {m['target 0|fit'][1]:.3f} / {m['target 1|fit'][1]:.3f}"
-              f"   off-target cos {m['off-target, all rows'][1]:.3f}", flush=True)
+        print(
+            f"  {name:<20} target cos {m['target 0|fit'][1]:.3f} / {m['target 1|fit'][1]:.3f}"
+            f"   off-target cos {m['off-target, all rows'][1]:.3f}",
+            flush=True,
+        )
 
 
-# ---- Firing rates ----
+# %%
+############################
+### Firing rates
+############################
 
 
 BIN = 0.5
@@ -475,7 +618,9 @@ def make_spike_times(task, neuron):
     cfg = task["cfg"]
 
     def spike_times(w, x0, spikes):
-        times, is_in, neurons, _ = neuron.event(x0, w_to_weights_net(w), task["weights_in"], spikes, cfg)
+        times, is_in, neurons, _ = neuron.event(
+            x0, w_to_weights_net(w), task["weights_in"], spikes, cfg
+        )
         net = (~is_in) & (neurons >= 0) & (times <= cfg["T"])
         return times, jnp.where(net, neurons, -1)
 
@@ -491,7 +636,7 @@ def binned(times, neurons, edges, N):
 
 def unpack(theta, N):
     """theta = (ravel(w), ravel(x0)) as saved by train_case."""
-    return theta[: N * (N - 1)].reshape(N, N - 1), theta[N * (N - 1):].reshape(2, N)
+    return theta[: N * (N - 1)].reshape(N, N - 1), theta[N * (N - 1) :].reshape(2, N)
 
 
 def rates(case, rule_name, fit_name=None):
@@ -499,8 +644,14 @@ def rates(case, rule_name, fit_name=None):
     N, T = task["cfg"]["N"], task["cfg"]["T"]
     edges = jnp.arange(0.0, T + BIN / 2, BIN)
     d = np.load(out_path(case, rule_name, fit_name))
-    r = "exact" if rule_name == "exact" else "local" if rule_name == "local" else "fitted"
-    thetas = d[f"{r}_theta"]                                  # (runs, checkpoints, D)
+    r = (
+        "exact"
+        if rule_name == "exact"
+        else "local"
+        if rule_name == "local"
+        else "fitted"
+    )
+    thetas = d[f"{r}_theta"]  # (runs, checkpoints, D)
     spikes, _, _, level, seed = make_runs(task, case)
     spike_times = make_spike_times(task, neuron)
 
@@ -510,17 +661,33 @@ def rates(case, rule_name, fit_name=None):
             w, x0 = unpack(theta, N)
             t, n = spike_times(w, x0, spikes_run)
             return binned(t, n, edges, N)
-        return jax.vmap(at)(thetas_run)                       # (checkpoints, bins, N)
 
-    counts = np.stack([np.asarray(one_run(thetas[k], (spikes[0][k], spikes[1][k]))) for k in range(len(level))])
+        return jax.vmap(at)(thetas_run)  # (checkpoints, bins, N)
+
+    counts = np.stack(
+        [
+            np.asarray(one_run(thetas[k], (spikes[0][k], spikes[1][k])))
+            for k in range(len(level))
+        ]
+    )
     RATES.mkdir(parents=True, exist_ok=True)
     name = rule_name if fit_name is None else f"fitted_{fit_name}"
     path = RATES / f"rates_{case}_{name}.npz"
-    np.savez(path, rate=counts.mean(1) / BIN, count=counts.sum(2), edges=np.asarray(edges), level=level, seed=seed)
+    np.savez(
+        path,
+        rate=counts.mean(1) / BIN,
+        count=counts.sum(2),
+        edges=np.asarray(edges),
+        level=level,
+        seed=seed,
+    )
     print(f"  -> {path}", flush=True)
 
 
-# ---- Reproduction check ----
+# %%
+############################
+### Reproduction check
+############################
 
 
 N_CHECK, RUNS_CHECKED = 400, 3
@@ -532,8 +699,20 @@ def check(case, rule_name, fit_name=None):
     rule = make_rule(rule_name, task, neuron, fit_path)
     spikes, w0, x0, _, _ = make_runs(task, case)
     sl = slice(0, RUNS_CHECKED)
-    train = jax.jit(jax.vmap(make_trainer(task, neuron, rule, with_lyapunov=False, n_trials=N_CHECK)))
+    train = jax.jit(
+        jax.vmap(
+            make_trainer(task, neuron, rule, with_lyapunov=False, n_trials=N_CHECK)
+        )
+    )
     new = np.asarray(train((spikes[0][sl], spikes[1][sl]), w0[sl], x0[sl])["loss"])
-    r = "exact" if rule_name == "exact" else "local" if rule_name == "local" else "fitted"
+    r = (
+        "exact"
+        if rule_name == "exact"
+        else "local"
+        if rule_name == "local"
+        else "fitted"
+    )
     old = np.load(out_path(case, rule_name, fit_name))[f"{r}_loss"][sl, :N_CHECK]
-    print(f"  {case:8s} {fit_name or rule_name:8s} max |new - saved| over {N_CHECK} trials: {np.max(np.abs(new - old)):.2e}")
+    print(
+        f"  {case:8s} {fit_name or rule_name:8s} max |new - saved| over {N_CHECK} trials: {np.max(np.abs(new - old)):.2e}"
+    )

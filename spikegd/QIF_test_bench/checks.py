@@ -4,6 +4,7 @@ ValueError; every message starts with the name of the argument.
 Inside jit / grad the arguments are jax tracers: their shapes are known, their values are not. is_concrete() tells
 the two apart, so value checks are skipped under tracing and only shape checks run.
 """
+
 import numbers
 
 import jax
@@ -26,7 +27,11 @@ def check_int(name, value, low=None, high=None):
 
 def check_number(name, value, low=None, high=None, low_open=False):
     """A finite real number (not a bool), >= low (> low if low_open) and <= high."""
-    if not isinstance(value, numbers.Real) or isinstance(value, bool) or not np.isfinite(value):
+    if (
+        not isinstance(value, numbers.Real)
+        or isinstance(value, bool)
+        or not np.isfinite(value)
+    ):
         raise TypeError(f"{name} must be a finite number, got {value!r}")
     if low is not None and (value < low or (low_open and value == low)):
         raise ValueError(f"{name} = {value} must be {'>' if low_open else '>='} {low}")

@@ -9,14 +9,12 @@ our closed forms.
 from __future__ import annotations
 
 import jax
+import jax.numpy as jnp
+from jaxtyping import Array
+
+from spikegd.qif import QIFNeuron
 
 jax.config.update("jax_enable_x64", True)
-# isort: split
-
-import jax.numpy as jnp  # noqa: E402
-from jaxtyping import Array  # noqa: E402
-
-from spikegd.qif import QIFNeuron  # noqa: E402
 
 # %%
 ############################

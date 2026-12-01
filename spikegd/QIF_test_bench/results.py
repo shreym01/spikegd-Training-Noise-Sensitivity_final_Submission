@@ -43,7 +43,9 @@ class RunResults:
     def write_table(self, filename, rows):
         if self.directory is not None and rows:
             fields = list(dict.fromkeys(key for row in rows for key in row))
-            with (self.directory / filename).open("w", newline="", encoding="utf-8") as stream:
+            with (self.directory / filename).open(
+                "w", newline="", encoding="utf-8"
+            ) as stream:
                 writer = csv.DictWriter(stream, fieldnames=fields)
                 writer.writeheader()
                 writer.writerows(rows)
@@ -58,4 +60,6 @@ def mean_and_sd(values):
     """Summarize available values, including groups with missing reference runs."""
     values = np.asarray(values, dtype=float)
     available = values[~np.isnan(values)]
-    return (np.mean(available), np.std(available)) if available.size else (np.nan, np.nan)
+    return (
+        (np.mean(available), np.std(available)) if available.size else (np.nan, np.nan)
+    )

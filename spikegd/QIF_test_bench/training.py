@@ -11,13 +11,24 @@ import jax.numpy as jnp
 import numpy as np
 import optax
 
-from .checks import check_bool, check_choice, check_int, check_number, check_positive, check_type, is_concrete
+from .checks import (
+    check_bool,
+    check_choice,
+    check_int,
+    check_number,
+    check_positive,
+    check_type,
+    is_concrete,
+)
 from .oracle import Oracle
 from .rules import LearningRule
 from .tasks import CustomAnalysisTask, NetRequirements, StandardAnalysisTask
 
+# %%
+############################
+### Loss functions
+############################
 
-# ---- Loss functions ----
 
 def klos_loss(y, y_star, mask=None):
     """Relative squared error of spike times, as in Klos & Memmesheimer.
@@ -35,13 +46,17 @@ def klos_loss(y, y_star, mask=None):
     if is_concrete(y_star) and is_concrete(mask):
         mask_values, target_values = np.asarray(mask), np.asarray(y_star)
         if (np.diff(mask_values.astype(int), axis=-1) > 0).any():
-            raise ValueError("klos_loss: the targets of each row must be its first slots (mask rows like 1 1 1 0 0)")
+            raise ValueError(
+                "klos_loss: the targets of each row must be its first slots (mask rows like 1 1 1 0 0)"
+            )
         targets = target_values[mask_values]
         if not np.isfinite(targets).all() or (targets < 0).any():
             raise ValueError("klos_loss: target times must be finite and >= 0")
     n_targets = mask.sum(-1, keepdims=True)
     is_last = jnp.arange(y.shape[-1]) == n_targets - 1
-    y_star = jnp.where(mask, y_star, 0.0)       # padded slots (any value, inf too) give 0 and no NaN gradient
+    y_star = jnp.where(
+        mask, y_star, 0.0
+    )  # padded slots (any value, inf too) give 0 and no NaN gradient
     terms = ((y - y_star) / (y_star + 2.0)) ** 2
     terms = jnp.where(is_last, terms * (y < y_star), terms)
     return jnp.sum(jnp.where(mask, terms, 0.0)) / jnp.sum(n_targets)
@@ -50,7 +65,7 @@ def klos_loss(y, y_star, mask=None):
 def mse_loss(y, y_star, mask=None):
     """mean over the (masked) entries of (y - y*)^2."""
     y, y_star, mask = _check_pair("mse_loss", y, y_star, mask)
-    y_star = jnp.where(mask, y_star, y)          # padded slots give 0 and no NaN gradient
+    y_star = jnp.where(mask, y_star, y)  # padded slots give 0 and no NaN gradient
     return jnp.sum(jnp.where(mask, (y - y_star) ** 2, 0.0)) / jnp.sum(mask)
 
 
@@ -65,7 +80,9 @@ def continuous_loss(y, y_star, dt, T):
     check_positive("continuous_loss: T", T)
     n_grid = y.shape[-1]
     if not abs(n_grid * dt - T) <= dt * (1 + 1e-9):
-        raise ValueError(f"continuous_loss: {n_grid} grid points with dt = {dt} cover {n_grid * dt:g}, not T = {T}")
+        raise ValueError(
+            f"continuous_loss: {n_grid} grid points with dt = {dt} cover {n_grid * dt:g}, not T = {T}"
+        )
     return 0.5 * jnp.sum((y - y_star) ** 2) * dt / T
 
 
@@ -85,12 +102,18 @@ def softmax_loss(y, y_star, time_coded=False, gamma=0.0, T=None, class_axis=-1):
     if y.ndim == 2 and class_axis in (0, -2):
         y = y.T
     elif class_axis not in (-1, y.ndim - 1):
-        raise ValueError(f"softmax_loss: class_axis = {class_axis} does not fit y of shape {y.shape}")
+        raise ValueError(
+            f"softmax_loss: class_axis = {class_axis} does not fit y of shape {y.shape}"
+        )
     if y.ndim not in (1, 2):
-        raise ValueError(f"softmax_loss: y must be (n_classes,) or (batch, n_classes), got shape {y.shape}")
+        raise ValueError(
+            f"softmax_loss: y must be (n_classes,) or (batch, n_classes), got shape {y.shape}"
+        )
     if y.ndim - 1 != y_star.ndim or (y.ndim == 2 and y.shape[0] != y_star.shape[0]):
-        raise ValueError(f"softmax_loss: labels of shape {y_star.shape} do not match y of shape {y.shape} "
-                         f"(one label per row)")
+        raise ValueError(
+            f"softmax_loss: labels of shape {y_star.shape} do not match y of shape {y.shape} "
+            f"(one label per row)"
+        )
     if not jnp.issubdtype(y_star.dtype, jnp.integer):
         raise TypeError(f"softmax_loss: labels must be integers, got {y_star.dtype}")
     if y.shape[-1] < 2:
@@ -98,12 +121,16 @@ def softmax_loss(y, y_star, time_coded=False, gamma=0.0, T=None, class_axis=-1):
     if is_concrete(y_star):
         labels = np.asarray(y_star)
         if labels.size and (labels.min() < 0 or labels.max() >= y.shape[-1]):
-            raise ValueError(f"softmax_loss: labels must be in [0, {y.shape[-1]}), got "
-                             f"[{labels.min()}, {labels.max()}]")
+            raise ValueError(
+                f"softmax_loss: labels must be in [0, {y.shape[-1]}), got "
+                f"[{labels.min()}, {labels.max()}]"
+            )
     check_bool("softmax_loss: time_coded", time_coded)
     check_number("softmax_loss: gamma", gamma, low=0.0)
     if gamma and not time_coded:
-        raise ValueError("softmax_loss: gamma (the spike-time regulariser) needs time_coded=True")
+        raise ValueError(
+            "softmax_loss: gamma (the spike-time regulariser) needs time_coded=True"
+        )
     if gamma:
         if T is None:
             raise ValueError("softmax_loss: gamma > 0 needs T")
@@ -114,24 +141,34 @@ def softmax_loss(y, y_star, time_coded=False, gamma=0.0, T=None, class_axis=-1):
     log_p = jax.nn.log_softmax(scores, axis=-1)
     loss = -jnp.take_along_axis(log_p, y_star[:, None], axis=-1)[:, 0]
     if gamma:
-        loss = loss + gamma * (jnp.exp(jnp.take_along_axis(y, y_star[:, None], axis=-1)[:, 0] / T) - 1.0)
+        loss = loss + gamma * (
+            jnp.exp(jnp.take_along_axis(y, y_star[:, None], axis=-1)[:, 0] / T) - 1.0
+        )
     return jnp.mean(loss)
 
 
-LOSSES = dict(klos=klos_loss, mse=mse_loss, continuous=continuous_loss, softmax=softmax_loss)
+LOSSES = dict(
+    klos=klos_loss, mse=mse_loss, continuous=continuous_loss, softmax=softmax_loss
+)
 
 
-# =====================================================================================================================
-# Checks
-# =====================================================================================================================
+# %%
+############################
+### Checks
+############################
+
 
 def _check_pair(name, y, y_star, mask, ndim=None):
     """y and y_star of the same shape (ndim if given), mask of that shape with at least one True entry."""
     y, y_star = jnp.asarray(y), jnp.asarray(y_star)
     if y.shape != y_star.shape:
-        raise ValueError(f"{name}: y has shape {y.shape} but y_star has shape {y_star.shape}")
+        raise ValueError(
+            f"{name}: y has shape {y.shape} but y_star has shape {y_star.shape}"
+        )
     if ndim is not None and y.ndim != ndim:
-        raise ValueError(f"{name}: y and y_star must have {ndim} axes, got shape {y.shape}")
+        raise ValueError(
+            f"{name}: y and y_star must have {ndim} axes, got shape {y.shape}"
+        )
     if y.size == 0:
         raise ValueError(f"{name}: y is empty")
     if mask is None:
@@ -139,7 +176,9 @@ def _check_pair(name, y, y_star, mask, ndim=None):
     else:
         mask = jnp.asarray(mask)
         if mask.shape != y.shape:
-            raise ValueError(f"{name}: mask has shape {mask.shape}, y has shape {y.shape}")
+            raise ValueError(
+                f"{name}: mask has shape {mask.shape}, y has shape {y.shape}"
+            )
         if mask.dtype != jnp.bool_:
             raise TypeError(f"{name}: mask must be boolean, got {mask.dtype}")
     if is_concrete(mask) and not np.asarray(mask).any():
@@ -147,7 +186,11 @@ def _check_pair(name, y, y_star, mask, ndim=None):
     return y, y_star, mask
 
 
-# ---- Metrics ----
+# %%
+############################
+### Metrics
+############################
+
 
 @dataclass
 class Checkpoint:
@@ -161,6 +204,7 @@ class Checkpoint:
     sample, y, events, loss, grads          the trial's sample, the head's output, the events, the loss and the rule's
                                             update (grads), when the checkpoint is inside or at the end of a trial
     """
+
     net: object
     params: dict
     task: object
@@ -203,7 +247,10 @@ class Weights(Metric):
     name = "weights"
 
     def compute(self, checkpoint):
-        return {key: np.asarray(checkpoint.params[key]) for key in ("weights_net", "weights_in", "w_out")}
+        return {
+            key: np.asarray(checkpoint.params[key])
+            for key in ("weights_net", "weights_in", "w_out")
+        }
 
 
 class RuleGradient(Metric):
@@ -212,7 +259,10 @@ class RuleGradient(Metric):
     name = "rule_gradient"
 
     def compute(self, checkpoint):
-        return {key: np.asarray(checkpoint.grads[key]) for key in ("weights_net", "weights_in", "w_out")}
+        return {
+            key: np.asarray(checkpoint.grads[key])
+            for key in ("weights_net", "weights_in", "w_out")
+        }
 
 
 class ExactGradientAt(Metric):
@@ -222,10 +272,17 @@ class ExactGradientAt(Metric):
 
     def compute(self, checkpoint):
         _, grads = checkpoint.oracle.value_grad(checkpoint.params, checkpoint.sample)
-        return {key: np.asarray(grads[key]) for key in ("weights_net", "weights_in", "w_out")}
+        return {
+            key: np.asarray(grads[key])
+            for key in ("weights_net", "weights_in", "w_out")
+        }
 
 
-# ---- Trainer ----
+# %%
+############################
+### Trainer
+############################
+
 
 @dataclass
 class TrainerConfig:
@@ -242,6 +299,7 @@ class TrainerConfig:
                                 within-trial metrics are computed; 0 = none
     seed                        seed of the sample order
     """
+
     n_trials: int = 1000
     learning_rate: float = 0.01
     optimizer: str = "adabelief"
@@ -280,6 +338,7 @@ class Record:
     teacher       per phase, what the teacher reported (teacher rules only)
     config, rule, task, net_config    descriptions of the run
     """
+
     metrics: dict = field(default_factory=dict)
     trials: list = field(default_factory=list)
     times: list = field(default_factory=list)
@@ -301,12 +360,14 @@ class Trainer:
         self.config = TrainerConfig() if config is None else config
         check_type("config", self.config, TrainerConfig)
         self.net, self.task, self.rule = net, task, rule
-        self.metrics = [Loss()] + [metric for metric in metrics if not isinstance(metric, Loss)]
+        self.metrics = [Loss()] + [
+            metric for metric in metrics if not isinstance(metric, Loss)
+        ]
         for metric in self.metrics:
             check_type("metric", metric, Metric)
         self.setup()
 
-    # ---- setup ----
+    ### Setup
 
     def setup(self):
         """Bind or check the task against the network, pick K, build the optimizer and the rule's state."""
@@ -316,7 +377,11 @@ class Trainer:
         elif isinstance(self.task, StandardAnalysisTask):
             self.task.check(requirements)
         check_choice("split", self.config.split, self.task.splits)
-        self.params = self.net.init_params() if self.initial_params is None else self.initial_params
+        self.params = (
+            self.net.init_params()
+            if self.initial_params is None
+            else self.initial_params
+        )
         self.K = self.auto_K() if self.config.K == "auto" else self.config.K
         self.optimizer = self.make_optimizer()
         self.optimizer_state = self.optimizer.init(self.params)
@@ -326,9 +391,16 @@ class Trainer:
 
         def update(params, optimizer_state, grads):
             # trainable mask, optimizer step, projection back onto the connectivity and Dale's signs
-            grads = jax.tree_util.tree_map(lambda grad, keep: grad * keep, grads, trainable)
-            updates, optimizer_state = self.optimizer.update(grads, optimizer_state, params)
-            return self.net.project_params(optax.apply_updates(params, updates)), optimizer_state
+            grads = jax.tree_util.tree_map(
+                lambda grad, keep: grad * keep, grads, trainable
+            )
+            updates, optimizer_state = self.optimizer.update(
+                grads, optimizer_state, params
+            )
+            return self.net.project_params(
+                optax.apply_updates(params, updates)
+            ), optimizer_state
+
         self.update = jax.jit(update)
         self.update_unjitted = update
         self.rule.attach(self)
@@ -337,25 +409,34 @@ class Trainer:
         """3 x (events of sample 0 at init) + 100, as in the bench; simulated with a generous cap first."""
         sample = self.task.sample(0, self.config.split)
         cap = 10 * (len(sample.spikes_in[0]) + 1000)
-        _, _, neuron, _ = self.net.simulate(self.params, sample.spikes_in, sample.T, cap)
+        _, _, neuron, _ = self.net.simulate(
+            self.params, sample.spikes_in, sample.T, cap
+        )
         return 3 * int(np.sum(np.asarray(neuron) >= 0)) + 100
 
     def make_optimizer(self):
         config = self.config
         rate = config.learning_rate
         if config.decay_steps is not None:
-            rate = optax.exponential_decay(config.learning_rate, transition_steps=1, decay_rate=np.exp(
-                -1.0 / config.decay_steps))
-        return dict(adabelief=optax.adabelief, adam=optax.adam, sgd=optax.sgd)[config.optimizer](rate)
+            rate = optax.exponential_decay(
+                config.learning_rate,
+                transition_steps=1,
+                decay_rate=np.exp(-1.0 / config.decay_steps),
+            )
+        return dict(adabelief=optax.adabelief, adam=optax.adam, sgd=optax.sgd)[
+            config.optimizer
+        ](rate)
 
-    # ---- checkpoints ----
+    ### Checkpoints
 
     def checkpoint_trials(self):
         """Trials at which the metrics are computed: checkpoints_across_trials evenly spread, and the last trial."""
         count = min(self.config.checkpoints_across_trials, self.config.n_trials)
         if count == 1:
             return [self.config.n_trials - 1]
-        trials = np.unique(np.round(np.linspace(0, self.config.n_trials - 1, count)).astype(int))
+        trials = np.unique(
+            np.round(np.linspace(0, self.config.n_trials - 1, count)).astype(int)
+        )
         return trials.tolist()
 
     def checkpoint_times(self, T):
@@ -372,7 +453,7 @@ class Trainer:
             order = rng.permutation(n_samples)
         return int(order[trial % n_samples]), order
 
-    # ---- training ----
+    ### Training
 
     def train(self):
         """Run the rule's algorithm and return the Record."""
@@ -384,7 +465,11 @@ class Trainer:
             raise ValueError(f"unknown training algorithm {self.rule.algorithm!r}")
         record.params = self.params
         record.config = asdict(self.config)
-        record.rule, record.task, record.net_config = self.rule.name, type(self.task).__name__, self.net.config
+        record.rule, record.task, record.net_config = (
+            self.rule.name,
+            type(self.task).__name__,
+            self.net.config,
+        )
         return record
 
     def trial(self, index):
@@ -394,13 +479,27 @@ class Trainer:
         params = self.params
         y, events = self.oracle.forward(params, sample)
         loss, dloss_dy = self.oracle.loss_and_dloss_dy(y, sample)
-        grads, self.rule_state, info = self.rule.gradient(self.net, params, sample, y, events, dloss_dy,
-                                                          self.rule_state)
-        finite = all(bool(np.all(np.isfinite(np.asarray(leaf)))) for leaf in jax.tree_util.tree_leaves(grads))
+        grads, self.rule_state, info = self.rule.gradient(
+            self.net, params, sample, y, events, dloss_dy, self.rule_state
+        )
+        finite = all(
+            bool(np.all(np.isfinite(np.asarray(leaf))))
+            for leaf in jax.tree_util.tree_leaves(grads)
+        )
         if finite:
-            self.params, self.optimizer_state = self.update(params, self.optimizer_state, grads)
-        return dict(sample=sample, params=params, y=y, events=events, loss=float(loss), grads=grads, info=info,
-                    finite=finite)
+            self.params, self.optimizer_state = self.update(
+                params, self.optimizer_state, grads
+            )
+        return dict(
+            sample=sample,
+            params=params,
+            y=y,
+            events=events,
+            loss=float(loss),
+            grads=grads,
+            info=info,
+            finite=finite,
+        )
 
     def sample(self, index):
         return self.task.sample(index, self.config.split)
@@ -408,7 +507,10 @@ class Trainer:
     def exact_step(self, params, optimizer_state, sample):
         """One exact-gradient step of any network (the teacher's): returns (params, optimizer_state, loss)."""
         loss, grads = self.oracle.value_grad(params, sample)
-        if all(bool(np.all(np.isfinite(np.asarray(leaf)))) for leaf in jax.tree_util.tree_leaves(grads)):
+        if all(
+            bool(np.all(np.isfinite(np.asarray(leaf))))
+            for leaf in jax.tree_util.tree_leaves(grads)
+        ):
             params, optimizer_state = self.update(params, optimizer_state, grads)
         return params, optimizer_state, float(loss)
 
@@ -443,12 +545,16 @@ class Trainer:
         for trial in range(self.config.n_trials):
             index, order = self.sample_index(trial, rng, order)
             indices.append(index)
-        phases = np.array_split(np.arange(self.config.n_trials), min(teacher.n_corrections, self.config.n_trials))
+        phases = np.array_split(
+            np.arange(self.config.n_trials),
+            min(teacher.n_corrections, self.config.n_trials),
+        )
         teacher_state = teacher.init_state(self)
         for phase, trials in enumerate(phases):
             phase_indices = [indices[trial] for trial in trials]
-            self.rule_state, teacher_state, info = teacher.run_phase(self, phase_indices, self.rule_state,
-                                                                     teacher_state, rng)
+            self.rule_state, teacher_state, info = teacher.run_phase(
+                self, phase_indices, self.rule_state, teacher_state, rng
+            )
             record.teacher.append(dict(info, phase=phase, first_trial=int(trials[0])))
             for trial in trials:
                 outcome = self.trial(indices[trial])
@@ -466,24 +572,41 @@ class Trainer:
         record.trials.append(trial)
         record.times.append(times)
         for metric in self.metrics:
-            base = Checkpoint(net=self.net, params=outcome["params"], task=self.task, rule=self.rule,
-                              rule_state=self.rule_state, trial=trial, sample=outcome["sample"], y=outcome["y"],
-                              events=outcome["events"], loss=outcome["loss"], grads=outcome["grads"],
-                              oracle=self.oracle)
+            base = Checkpoint(
+                net=self.net,
+                params=outcome["params"],
+                task=self.task,
+                rule=self.rule,
+                rule_state=self.rule_state,
+                trial=trial,
+                sample=outcome["sample"],
+                y=outcome["y"],
+                events=outcome["events"],
+                loss=outcome["loss"],
+                grads=outcome["grads"],
+                oracle=self.oracle,
+            )
             if metric.within_trial:
-                value = [metric.compute(Checkpoint(**{**base.__dict__, "time": time})) for time in times]
+                value = [
+                    metric.compute(Checkpoint(**{**base.__dict__, "time": time}))
+                    for time in times
+                ]
             else:
                 value = metric.compute(base)
             record.metrics.setdefault(metric.name, []).append(value)
 
 
-# ---- Figure interface ----
+# %%
+############################
+### Figure interface
+############################
+
 
 class Figure:
     """draw(record, ax=None) -> the matplotlib figure (or axes) drawn from a trainer Record."""
 
     name = "figure"
-    needs = ()             # metric names the figure reads from the record
+    needs = ()  # metric names the figure reads from the record
 
     def draw(self, record, ax=None):
         raise NotImplementedError
@@ -491,4 +614,6 @@ class Figure:
     def check(self, record):
         missing = [name for name in self.needs if name not in record.metrics]
         if missing:
-            raise KeyError(f"{type(self).__name__} needs the metrics {missing}, which the record does not have")
+            raise KeyError(
+                f"{type(self).__name__} needs the metrics {missing}, which the record does not have"
+            )
