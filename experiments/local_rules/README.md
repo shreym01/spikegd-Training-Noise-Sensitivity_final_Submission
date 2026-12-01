@@ -1,6 +1,6 @@
 # Local learning rules
 
-The RFLO benchmark compares exact gradients, readout-only training, and local rules with random or teacher-fitted feedback. The paper ablations fit corrections to exact gradients and test those corrections under input jitter and perturbed initial weights.
+The RFLO benchmark compares exact gradients, readout-only training, and local rules with random or teacher-fitted feedback. The paper experiments fit corrections to exact gradients, then test them with jittered input and perturbed initial weights.
 
 ## Run the notebook
 
@@ -11,13 +11,13 @@ python -m pip install -e .
 python -m jupyter notebook experiments/local_rules/rflo_bench.ipynb
 ```
 
-Start in a fresh kernel so the setup cell can configure JAX. **Run All** runs the ten-trial RFLO demo for each rule by default. Set `RUN_PAPER_PREVIEW = True` for a four-trial preview of the paper task.
+Start with a fresh kernel so the setup cell can configure JAX. Run All runs ten trials per RFLO rule by default. Set `RUN_PAPER_PREVIEW = True` to run four trials of the paper task.
 
-Under **RFLO jobs**, select jobs with `RFLO_FILTER` or `RFLO_JOB_INDICES`. Use `SHOW_RFLO_JOBS` to preview and `RUN_RFLO_BATCH` to launch. Set `RFLO_WORKERS` for parallelism. The batch reuses completed runs and writes archives, a job list, logs, and `summary.csv` to `RFLO_OUTPUT` (default `outputs/bench_results/`). Use `SUMMARIZE_RFLO` to regenerate the summary from saved runs.
+In the RFLO jobs cell, select jobs with `RFLO_FILTER` or `RFLO_JOB_INDICES`. Set `SHOW_RFLO_JOBS` to see the list or `RUN_RFLO_BATCH` to run it. `RFLO_WORKERS` sets the number of workers. Completed runs are reused. The archives, job list, logs, and `summary.csv` go to `RFLO_OUTPUT`, which defaults to `outputs/bench_results/`. To regenerate just the summary, set `SUMMARIZE_RFLO`.
 
 ## Reproduce the paper ablations
 
-Run these cells in order under **Run full workflows**.
+Run these cells in order under Run full workflows.
 
 | Cell | Settings |
 | --- | --- |
@@ -30,13 +30,13 @@ Run these cells in order under **Run full workflows**.
 
 For the input-count comparison, set `PAPER_RECORD_INPUTS = range(20)`, `PAPER_FIT_INPUT_COUNTS = (1, 5, 10, 20)`, and `PAPER_FITS = ("base_in5", "base_in10", "base_in20")`.
 
-The [package configuration](../../spikegd/local_rules/config.py) defines the published parameters. The main task uses 10 neurons over a trial of length 10, with 7 and 2 spikes on the two targets. Each neuron receives two rate-1 Poisson inputs with weights +5 and −5. The base run uses seed 7 and starts at zero. Training runs for 10,000 AdaBelief trials at `1e-2 * exp(-n / 2000)`, with probes every 200 trials and final loss averaged over the last 250 trials.
+The main task uses 10 neurons and a trial length of 10. The two target neurons fire 7 and 2 spikes. Each neuron receives two rate-1 Poisson inputs with weights +5 and −5. The base run uses seed 7 and starts at zero. Train for 10,000 trials with AdaBelief at `1e-2 * exp(-n / 2000)`, probe every 200 trials, and average the final loss over the last 250 trials. [Published settings](../../spikegd/local_rules/config.py)
 
 The jitter and initial-weight sweeps use levels 0.25, 0.5, 0.75, 1, 1.5, and 2 with three seeds each, plus the shared level-zero run. The base fit records every tenth exact trial, holds out alternate blocks of 50 recordings, and uses the first eight spikes of each hidden neuron. Its penalties are `r_A = 1`, `r_C = 1e-3`, and `r_C_off = 1`. Additional fit inputs use seed `3000 + k` with the original targets.
 
 ## Paper outputs
 
-Under `outputs/data/`, `fit_data.npz` and `fit_inputs/` hold exact-gradient recordings, `fits/` holds fit JSON files, and `ablation/` and `rates/` hold training and firing-rate archives. Ablation archives store trial losses, update norms, and spike counts by rule, plus checkpoint diagnostics. Older archives may omit the per-trial norms and counts. Paper training logs are in `outputs/logs/`.
+The `outputs/data/` folder contains exact-gradient recordings (`fit_data.npz` and `fit_inputs/`), fit JSON files (`fits/`), training archives (`ablation/`), and firing rates (`rates/`). Older training archives may lack per-trial update norms and spike counts. Paper training logs go to `outputs/logs/`.
 
 Figures and tables are in `outputs/figs/`. Copy the PDF panels and LaTeX tables to the paper's `figs/abl/` directory to rebuild it.
 

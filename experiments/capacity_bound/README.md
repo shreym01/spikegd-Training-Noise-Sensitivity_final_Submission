@@ -1,6 +1,6 @@
 # QIF capacity bound
 
-Reproduce six figures from *Exact Gradients of QIF Neurons and Online Learning Rules* and check the event-driven simulator, gradients, and weight bounds.
+The notebook reproduces six figures from "Exact Gradients of QIF Neurons and Online Learning Rules."
 
 ## Run the notebook
 
@@ -11,7 +11,7 @@ python -m pip install -e .
 python -m jupyter notebook experiments/capacity_bound/capacity_bound.ipynb
 ```
 
-**Run All** generates the figures and runs the basic simulator and weight-bound checks. For a shorter run, set `FIGURE_NAMES` to a subset of the figures below. For the full gradient checks, install SciPy and mpmath and set `RUN_FULL_VALIDATION = True`.
+Run All generates the figures and checks the simulator and weight bounds. To run fewer figures, set `FIGURE_NAMES`. To run the full gradient checks, install SciPy and mpmath and set `RUN_FULL_VALIDATION = True`.
 
 ## Figures
 
@@ -26,6 +26,6 @@ python -m jupyter notebook experiments/capacity_bound/capacity_bound.ipynb
 
 ## Results
 
-The notebook displays the figures inline and saves SVGs and `RUN_RESULTS.md` under `outputs/`. Each rerun updates its own report section. To keep runs separate, set `OUTPUT_DIR = bench.OUTPUT_DIR / "my-run"`.
+The notebook shows the figures inline and writes SVGs and `RUN_RESULTS.md` to `outputs/`. Rerunning a figure or check updates its section of the report. Set `OUTPUT_DIR = bench.OUTPUT_DIR / "my-run"` to save a separate run.
 
 The pseudospike figure reuses `outputs/data/pseudospike_data.npz`. Set `RECOMPUTE_PSEUDOSPIKE = True` to regenerate it.
