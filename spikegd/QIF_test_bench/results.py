@@ -43,6 +43,7 @@ class RunResults:
     def write_table(self, filename, rows):
         if self.directory is not None and rows:
             fields = list(dict.fromkeys(key for row in rows for key in row))
+            self.directory.mkdir(parents=True, exist_ok=True)
             with (self.directory / filename).open(
                 "w", newline="", encoding="utf-8"
             ) as stream:

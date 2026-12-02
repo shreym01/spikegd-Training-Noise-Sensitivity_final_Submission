@@ -57,7 +57,7 @@ TRANSFER_SEEDS = (0, 1, 2)  # local_rules/config.py: N_SEEDS = 3
 
 def supervised(name):
     """Rules whose supervision comes from a teacher (frozen and replayed in the transfer test)."""
-    return "teachB" in name or name == "H1"
+    return "teachB" in name or name in ("H1", "H1+copy")
 
 
 def jobs():
@@ -99,23 +99,27 @@ def transfer_inputs(results, main_path, job):
         return None, None
     main_job = f"{name}|{axis}|{seed}"
     path = main_path("", main_job)
+    source = main_job if results.directory is None else str(results.directory / path)
+    return saved_supervision(results, path, source), source
+
+
+def saved_supervision(results, path, source):
     data = results.get(
         path,
         (
             "teacher/B",
             "teacher/B_mean",
             "teacher/B_se",
+            "teacher/fit_theta_A",
+            "teacher/fit_theta_C",
             "rule_state/alpha",
             "rule_state/fit/theta_A",
             "rule_state/fit/theta_C",
         ),
     )
-    source = main_job if results.directory is None else str(results.directory / path)
     if data is None:
-        raise ValueError(
-            f"Missing main run {source}. Run the corresponding training job first."
-        )
-    return Tester.supervision(data, source), source
+        raise ValueError(f"Missing run {source}. Run the corresponding training job first.")
+    return Tester.supervision(data, source)
 
 
 def compute_job(job, n_trials, supervision, source):

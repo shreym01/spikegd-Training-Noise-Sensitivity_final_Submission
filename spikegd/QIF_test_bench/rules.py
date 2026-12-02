@@ -1017,14 +1017,21 @@ def rflo(
     )
 
 
-def h1(record_every=10, seed=0, **fit_settings):
-    """H1 (local_rules/rules.py "fitted"): local signal = the read-out's own direct credit, frozen-surround traces,
-    and the non-local part fitted once (FittingTeacher, one phase) on an exact run of the same trials."""
+def h1(record_every=10, seed=0, *, P=1, copy=False, **fit_settings):
+    """Fit the non-local credit on exact-gradient trials in each of P phases.
+
+    H1+copy starts each teacher phase from the student's weights and fits that
+    phase's recordings.
+    """
     from .teachers import FittingTeacher
 
-    teacher = FittingTeacher(n_corrections=1, record_every=record_every, **fit_settings)
+    fit_settings.setdefault("accumulate", not copy)
+    fit_settings.setdefault("on_student_copy", copy)
+    teacher = FittingTeacher(
+        n_corrections=P, record_every=record_every, **fit_settings
+    )
     return SpatiallyLocalRule(
-        name="H1",
+        name="H1+copy" if copy else "H1",
         c_update=READOUT_CREDIT,
         A_update=EXACT_OWN_FROZEN,
         B_update=PLAIN_TRACE,

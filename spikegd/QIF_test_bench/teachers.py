@@ -345,6 +345,8 @@ class FittingTeacher(Teacher):
                 np.mean(teacher_losses[-max(1, len(trial_indices) // 10) :])
             ),
             n_recordings=len(recordings),
+            fit_theta_A=np.asarray(fit["theta_A"]),
+            fit_theta_C=np.asarray(fit["theta_C"]),
             **report,
         )
         return dict(rule_state, fit=fit), teacher_state, info

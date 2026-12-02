@@ -121,7 +121,7 @@ class JitteredTask:
 @dataclass
 class ReplayTeacher(Teacher):
     """A frozen teacher: replays a finished run's supervision phase by phase, with no teacher network.
-    supervision     dict from Tester.load_supervision: B (P, N, n_out), B_mean, B_se (P, N), alpha (2, N), fit
+    supervision     dict from Tester.load_supervision with teacher B or a fit per phase
     mode            "replay" (the saved B) or "redraw" (B ~ N(B_mean, B_se^2) again)"""
 
     supervision: dict = None
@@ -146,11 +146,13 @@ class ReplayTeacher(Teacher):
                 known = np.isfinite(mean) & np.isfinite(spread)
                 B[known, 0] = rng.normal(mean[known], spread[known])
             new["B"] = jnp.asarray(B)
-        if saved.get("fit") is not None:
-            new["fit"] = {
-                name: jnp.asarray(theta) for name, theta in saved["fit"].items()
-            }
+        fits = saved.get("fits")
+        fit = saved.get("fit") if fits is None else fits[phase]
+        if fit is not None:
+            new["fit"] = {name: jnp.asarray(theta) for name, theta in fit.items()}
         info = dict(mode=self.mode)
+        if fit is not None:
+            info.update(fit_theta_A=fit["theta_A"], fit_theta_C=fit["theta_C"])
         if "B" in new:
             info["B"] = np.asarray(new["B"])  # saved as teacher/B, as in the main run
         return new, dict(teacher_state, phase=phase + 1), info
@@ -201,16 +203,25 @@ class Tester:
                 theta_A=data["rule_state/fit/theta_A"],
                 theta_C=data["rule_state/fit/theta_C"],
             )
+        fits = None
+        if "teacher/fit_theta_A" in data:
+            fits = [
+                dict(theta_A=theta_A, theta_C=theta_C)
+                for theta_A, theta_C in zip(
+                    data["teacher/fit_theta_A"], data["teacher/fit_theta_C"], strict=True
+                )
+            ]
         out = dict(
             B=data.get("teacher/B"),
             B_mean=data.get("teacher/B_mean"),
             B_se=data.get("teacher/B_se"),
             alpha=data.get("rule_state/alpha"),
             fit=fit,
+            fits=fits,
         )
-        if out["B"] is None and fit is None:
+        if out["B"] is None and fit is None and fits is None:
             raise ValueError(f"{source}: no teacher B and no fit to transfer")
-        out["n_phases"] = len(out["B"]) if out["B"] is not None else 1
+        out["n_phases"] = len(out["B"]) if out["B"] is not None else len(fits or [fit])
         return out
 
     def frozen(self, rule, supervision):
@@ -329,7 +340,17 @@ class Tester:
                 if values:
                     arrays[f"{metric}/{key}"] = np.stack(values)
         phases = record.teacher
-        for key in ("B", "B_mean", "B_se", "n_branches", "teacher_loss", "first_trial"):
+        for key in (
+            "B",
+            "B_mean",
+            "B_se",
+            "n_branches",
+            "n_recordings",
+            "teacher_loss",
+            "first_trial",
+            "fit_theta_A",
+            "fit_theta_C",
+        ):
             if phases and key in phases[0]:
                 arrays[f"teacher/{key}"] = np.stack(
                     [np.asarray(phase[key]) for phase in phases]

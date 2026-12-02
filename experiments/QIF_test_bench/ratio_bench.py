@@ -1,5 +1,5 @@
 """Read-out ratio ablation: N = 10 neurons, k = round(ratio * N) read-outs (ratio 0.1 = 9 hidden ... 1.0 = none
-hidden), 14 rules, 5 seeds, 10 000 trials, on the cyclic task with slightly jittered input (Tester).
+hidden), 15 rules, 5 seeds, 10 000 trials, on the cyclic task with slightly jittered input (Tester).
 
 Use the readout-ratio batch cell in QIF_test_bench.ipynb for parallel jobs.
 
@@ -92,6 +92,7 @@ def rules():
     out = {
         "exact": lambda seed: ExactGradient(),
         "H1": lambda seed: h1(seed=seed),
+        "H1+copy": lambda seed: h1(seed=seed, P=5, copy=True),
         "reservoir": lambda seed: ExactGradient("reservoir", ("w_out",)),
     }
     for label, jacobian in JACOBIANS.items():
@@ -228,6 +229,15 @@ def cosine(first, second):
     return np.where(
         norms > 0, np.sum(first * second, 1) / np.where(norms > 0, norms, 1.0), np.nan
     )
+
+
+def row_cosines(rule, exact, n_readout):
+    """Mean gradient alignment of the readout and hidden rows across checkpoints."""
+    dot = np.sum(rule * exact, axis=2)
+    norm = np.linalg.norm(rule, axis=2) * np.linalg.norm(exact, axis=2)
+    rows = np.full_like(dot, np.nan)
+    np.divide(dot, norm, out=rows, where=norm > 0)
+    return mean_and_sd(rows[:, -n_readout:])[0], mean_and_sd(rows[:, :-n_readout])[0]
 
 
 def summarize(out):

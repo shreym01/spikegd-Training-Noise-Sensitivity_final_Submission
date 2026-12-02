@@ -140,13 +140,27 @@ def build(n_neurons, seed):
 
 
 def train_and_evaluate(
-    job, net, params, task, tester, rule, n_neurons, seed, n_trials, extra=None
+    job,
+    net,
+    params,
+    task,
+    tester,
+    rule,
+    n_neurons,
+    seed,
+    n_trials,
+    extra=None,
+    *,
+    optimizer="adabelief",
+    learning_rate=0.01,
 ):
     """Train, test before and after, and return the run data."""
     config = TrainerConfig(
         n_trials=n_trials,
         checkpoints_across_trials=max(1, n_trials // CHECKPOINT_EVERY),
         seed=seed,
+        optimizer=optimizer,
+        learning_rate=learning_rate,
     )
     trainer = Trainer(
         net,
@@ -168,9 +182,9 @@ def train_and_evaluate(
         extra=dict(
             job=job,
             N=n_neurons,
-            ratio=N_READOUT / n_neurons,
+            ratio=task.k / n_neurons,
             seed=seed,
-            n_readout=N_READOUT,
+            n_readout=int(task.k),
             seconds=seconds,
             **(extra or {}),
             net=dict(
@@ -194,9 +208,9 @@ def train_and_evaluate(
     return data
 
 
-def make_tester(seed):
+def make_tester(seed, train_jitter=TRAIN_JITTER):
     return Tester(
-        train_jitter=TRAIN_JITTER, test_jitters=TEST_JITTERS, n_test=N_TEST, seed=seed
+        train_jitter=train_jitter, test_jitters=TEST_JITTERS, n_test=N_TEST, seed=seed
     )
 
 

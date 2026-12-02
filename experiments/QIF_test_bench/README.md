@@ -15,6 +15,8 @@ Start with the setup and Batch configuration cells in a fresh kernel. Then run t
 
 - Run Readout ratio or Fixed-k training before the matching transfer cell. Transfer jitters the input or perturbs the initial weights and replays saved teacher supervision.
 - Curvature uses completed runs from the benchmark named in `curvature_bench`.
+- The H1+copy suite has separate blocks for training, transfer, teacher ablation, and curvature. Run Teacher ablation training before Teacher ablation transfer.
+- The training jitter check compares zero-jitter runs with the fixed-k results. The optimizer check sweeps SGD learning rates, selects a rate, and compares those runs with AdaBelief. Set `optimizer_rate` in Batch configuration to skip the sweep.
 - Murray rule and teacher comparison runs six variants on the cyclic task.
 
 For a quick ratio run, set `batch_workers = 1`, `batch_trials = 10`, and `ratio_filter = "exact|0.3|0"`, then run Readout ratio. Filters match text in job IDs. Ratio transfer also accepts a regular expression in `ratio_transfer_pattern`.
@@ -24,10 +26,13 @@ For a quick ratio run, set `batch_workers = 1`, `batch_trials = 10`, and `ratio_
 | Workflow | Location under `outputs/` |
 | --- | --- |
 | Ratio training | `ratio_results/runs/` |
-| Fixed-k training | `fixed_k_results/runs/` |
+| Fixed-k training | `outputs/fixed_k_results` |
 | Transfer | `transfer/<case>_<level>/runs/` inside the corresponding benchmark folder |
 | Curvature | `curvature/` inside the selected benchmark folder |
+| Teacher ablation | `teacher_ablation_results/` |
+| Training jitter check | `jitter_check_results/` |
+| Optimizer check | `optimizer_check_results/` |
 
-Each batch job writes one NPZ file by default. Summary tables and training plots go in the benchmark folder. The notebook reuses finished runs, even after a kernel restart. Use a new subfolder if you change the settings for the same job IDs. Set `ratio_output` or `fixed_k_output` to `None` to keep that benchmark in memory.
+Each batch job writes one NPZ file by default. Summary tables and training plots go in the benchmark folder. The notebook reuses finished runs, even after a kernel restart. Use a new subfolder if you change the settings for the same job IDs. Set a workflow's `*_output` option to `None` to keep its runs in memory.
 
 Load an archive with `np.load(path, allow_pickle=False)`. Training and transfer archives store trial losses, checkpoint weights and gradients, initial and final parameters, targets, and test inputs, readouts, and spike events. Under `test/<before|after>/<jitter>/`, use `input_offsets[i:i+2]` to find the start and end of sample `i` in the input arrays. Curvature archives store a Hessian for each input and include the matched exact run when available.

@@ -11,4 +11,4 @@ experiments/local_rules/logs/
 experiments/local_rules/bench_results/
 experiments/capacity_bound/output/
 /ratio_results/
-/fixed_k_results/
+/experiments/QIF_test_bench/outputs/fixed_k_results/
