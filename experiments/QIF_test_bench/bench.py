@@ -49,6 +49,24 @@ def output_path(path):
     return destination
 
 
+def format_table(rows, columns=None):
+    """Format benchmark summaries for inline display in the notebook."""
+    if not rows:
+        return "No completed runs to summarize."
+
+    columns = tuple(rows[0]) if columns is None else columns
+
+    def line(values):
+        cells = (f"{value:.3g}" if isinstance(value, float) else str(value) for value in values)
+        return "| " + " | ".join(cell.replace("|", r"\|") for cell in cells) + " |"
+
+    return "\n".join([
+        line(columns),
+        line(["---"] * len(columns)),
+        *(line(row.get(column, "") for column in columns) for row in rows),
+    ])
+
+
 TASKS = {
     "cyclic": (CyclicTask, dict(dt=0.1)),
     "copy": (

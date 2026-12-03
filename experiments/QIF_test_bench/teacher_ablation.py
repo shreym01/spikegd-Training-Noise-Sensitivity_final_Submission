@@ -7,6 +7,7 @@ import numpy as np
 from experiments.QIF_test_bench import fixed_k_bench, ratio_bench, ratio_transfer
 from spikegd.QIF_test_bench.results import mean_and_sd
 from spikegd.QIF_test_bench.rules import h1, rflo
+from spikegd.QIF_test_bench.teachers import PerturbationTeacher
 from spikegd.QIF_test_bench.tester import TRANSFER_CASES, TRANSFER_LEVELS
 
 PERTURBATION_RULES = {"RFLO_teachB@exact_form": False, "RFLO_teachB+copy@exact_form": True}
@@ -89,17 +90,17 @@ def transfer_inputs(results, job):
     return ratio_transfer.saved_supervision(results, path, source), source
 
 
-def make_rule(name, knobs, seed):
+def make_rule(name, knobs, seed, *, branch_chunk=PerturbationTeacher.chunk):
     if name == H1_COPY:
         return h1(record_every=knobs["E"], seed=seed, P=knobs["P"], copy=True)
     return rflo(
         "exact_own", "teacher", knobs["P"], copy=PERTURBATION_RULES[name], seed=seed,
-        branch_trials=knobs["R"], copies=knobs["M"],
+        branch_trials=knobs["R"], copies=knobs["M"], chunk=branch_chunk,
     )
 
 
-def compute_job(job, n_trials):
-    return train(job, job, n_trials)
+def compute_job(job, n_trials, branch_chunk=PerturbationTeacher.chunk):
+    return train(job, job, n_trials, branch_chunk=branch_chunk)
 
 
 def compute_transfer(job, n_trials, supervision, source):
@@ -107,7 +108,7 @@ def compute_transfer(job, n_trials, supervision, source):
     return train(job, main_job, n_trials, (case, float(level), supervision, source))
 
 
-def train(job, main_job, n_trials, transfer=None):
+def train(job, main_job, n_trials, transfer=None, *, branch_chunk=PerturbationTeacher.chunk):
     name, bench, size, variant, seed = main_job.split("|")
     seed = int(seed)
     size_value = int(size) if bench == "fixed_k" else float(size)
@@ -115,8 +116,10 @@ def train(job, main_job, n_trials, transfer=None):
     tester = fixed_k_bench.make_tester(seed)
     task = tester.wrap(task, net)
     knobs = settings(variant)
-    rule = make_rule(name, knobs, seed)
+    rule = make_rule(name, knobs, seed, branch_chunk=branch_chunk)
     extra = dict(rule_name=name, bench=bench, size=size, variant=variant, **knobs)
+    if transfer is None and name in PERTURBATION_RULES:
+        extra["teacher_branch_chunk"] = branch_chunk
     if transfer is not None:
         case, level, supervision, source = transfer
         params = tester.transfer(task, net, params, case, level)
@@ -218,3 +221,18 @@ def summarize_transfer(results, fixed_k_results, ratio_results):
                             ))
     results.write_table("transfer_table.csv", rows)
     return rows
+
+
+def transfer_comparison(rows):
+    """Aggregate transfer loss relative to exact over perturbation levels."""
+    fields = ("case", "rule", "variant", "bench", "size")
+    groups = {}
+    for row in rows:
+        ratio = row["over_exact"]
+        if not np.isnan(ratio):
+            key = tuple(row[field] for field in fields)
+            groups.setdefault(key, []).append(ratio)
+    return [
+        dict(zip(fields, key), median_over_exact=float(np.median(ratios)), n_levels=len(ratios))
+        for key, ratios in groups.items()
+    ]

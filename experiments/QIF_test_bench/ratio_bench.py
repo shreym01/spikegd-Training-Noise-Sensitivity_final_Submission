@@ -243,7 +243,7 @@ def row_cosines(rule, exact, n_readout):
 def summarize(out):
     """Return table rows and a figure. Per rule and ratio, mean and sd over seeds of the final train loss (last 2.5% of
     trials), the test loss and order score at every test sigma, and the median cosine of the recurrent update with
-    the exact gradient over training. Also a figure (summary.png) of the final train and test loss against the
+    the exact gradient over training. Also a summary figure of the final train and test loss against the
     ratio."""
     results = as_results(out)
     rows, missing = [], 0
@@ -334,4 +334,5 @@ def summarize(out):
     figure.tight_layout()
     if results.directory is not None:
         figure.savefig(results.directory / "summary.png", dpi=150)
+        figure.savefig(results.directory / "summary.svg")
     return rows, figure

@@ -16,7 +16,10 @@ Start with the setup and Batch configuration cells in a fresh kernel. Then run t
 - Run Readout ratio or Fixed-k training before the matching transfer cell. Transfer jitters the input or perturbs the initial weights and replays saved teacher supervision.
 - Curvature uses completed runs from the benchmark named in `curvature_bench`.
 - The H1+copy suite has separate blocks for training, transfer, teacher ablation, and curvature. Run Teacher ablation training before Teacher ablation transfer.
+- Perturbation teachers evaluate branches and spike credits in chunks of 48 by default. Lower `teacher_branch_chunk` in Batch configuration to reduce working memory for teacher-ablation jobs. This setting controls batching while keeping the same branch samples.
+- Run Teacher ablation comparison or Teacher transfer comparison to review the saved runs. The transfer comparison reports the median final loss relative to the exact gradient over the available perturbation levels.
 - The training jitter check compares zero-jitter runs with the fixed-k results. The optimizer check sweeps SGD learning rates, selects a rate, and compares those runs with AdaBelief. Set `optimizer_rate` in Batch configuration to skip the sweep.
+- The jitter and optimizer summary cells display comparisons inline and can use existing archives.
 - Murray rule and teacher comparison runs six variants on the cyclic task.
 
 For a quick ratio run, set `batch_workers = 1`, `batch_trials = 10`, and `ratio_filter = "exact|0.3|0"`, then run Readout ratio. Filters match text in job IDs. Ratio transfer also accepts a regular expression in `ratio_transfer_pattern`.
@@ -33,7 +36,7 @@ For a quick ratio run, set `batch_workers = 1`, `batch_trials = 10`, and `ratio_
 | Training jitter check | `jitter_check_results/` |
 | Optimizer check | `optimizer_check_results/` |
 
-Each batch job writes one NPZ file by default. Summary tables and training plots go in the benchmark folder. The notebook reuses finished runs, even after a kernel restart. Use a new subfolder if you change the settings for the same job IDs. Set a workflow's `*_output` option to `None` to keep its runs in memory.
+Each batch job writes one NPZ file by default. Summary tables and training plots go in the benchmark folder. The fixed-k and readout-ratio summaries each save `summary.png` and `summary.svg`. The notebook reuses finished runs, even after a kernel restart. Use a new subfolder if you change the settings for the same job IDs. Set a workflow's `*_output` option to `None` to keep its runs in memory.
 
 The benchmark examples look for MNIST and TIMIT under `outputs/data/mnist/` and
 `outputs/data/TIMIT/` by default. Pass `data_root` to use an existing dataset

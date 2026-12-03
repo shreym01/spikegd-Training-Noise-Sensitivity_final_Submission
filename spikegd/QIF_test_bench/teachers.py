@@ -25,8 +25,24 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from .checks import check_int
 from .oracle import simulate_kicked
 from .rules import Teacher
+
+
+def _in_chunks(function, batched, shared, chunk):
+    """Apply a vmapped function to branch slices and concatenate its outputs."""
+    n_branches = jax.tree_util.tree_leaves(batched)[0].shape[0]
+    if n_branches <= chunk:
+        return function(*batched, *shared)
+
+    parts = []
+    for start in range(0, n_branches, chunk):
+        sliced = jax.tree_util.tree_map(
+            lambda leaf: leaf[start : start + chunk], batched
+        )
+        parts.append(function(*sliced, *shared))
+    return jax.tree_util.tree_map(lambda *leaves: jnp.concatenate(leaves), *parts)
 
 
 def phase_start(teacher, trainer, teacher_state):
@@ -60,6 +76,7 @@ class PerturbationTeacher(Teacher):
     ell_min           spikes with |l| < ell_min max|l| are left out of the credit samples
     on_student_copy   start every phase from the student's weights ("+copy")
     channel           the output channel (column of B) the teacher sets
+    chunk             maximum number of branches evaluated together
     """
 
     n_corrections: int = 5
@@ -75,6 +92,10 @@ class PerturbationTeacher(Teacher):
     ell_min: float = 0.05
     on_student_copy: bool = False
     channel: int = 0
+    chunk: int = 48
+
+    def __post_init__(self):
+        check_int("chunk", self.chunk, low=1)
 
     @property
     def label(self):
@@ -84,6 +105,7 @@ class PerturbationTeacher(Teacher):
         state = super().init_state(trainer)
         state["b_norm"] = float(jnp.linalg.norm(trainer.rule_state["B"]))
         state["branch_steps"] = {}
+        state["credit_fns"] = {}
         return state
 
     def branch_count(self, phase_length):
@@ -108,7 +130,7 @@ class PerturbationTeacher(Teacher):
                 )
             )
 
-            def one(params, optimizer_state, spikes, read_at, y_star, xi):
+            def one(params, optimizer_state, xi, spikes, read_at, y_star):
                 loss, grads = noisy(params, spikes, read_at, y_star, xi)
                 params, optimizer_state = trainer.update_unjitted(
                     params, optimizer_state, grads
@@ -116,7 +138,7 @@ class PerturbationTeacher(Teacher):
                 return params, optimizer_state, loss
 
             teacher_state["branch_steps"][key] = jax.jit(
-                jax.vmap(one, in_axes=(0, 0, None, None, None, 0))
+                jax.vmap(one, in_axes=(0, 0, 0, None, None, None))
             )
         return teacher_state["branch_steps"][key]
 
@@ -157,13 +179,15 @@ class PerturbationTeacher(Teacher):
                     else np.zeros(shape)
                 )
                 step = self._branch_step(trainer, teacher_state, sample)
-                branch_params, branch_optimizer, _ = step(
-                    branches[0],
-                    branches[1],
-                    trainer.oracle.merged(sample),
-                    jnp.asarray(sample.read_at),
-                    sample.y_star,
-                    jnp.asarray(xi),
+                branch_params, branch_optimizer, _ = _in_chunks(
+                    step,
+                    (*branches, jnp.asarray(xi)),
+                    (
+                        trainer.oracle.merged(sample),
+                        jnp.asarray(sample.read_at),
+                        sample.y_star,
+                    ),
+                    self.chunk,
                 )
                 branches = (branch_params, branch_optimizer)
             params, optimizer_state, loss = trainer.exact_step(
@@ -175,7 +199,8 @@ class PerturbationTeacher(Teacher):
         )
 
         samples = self.samples(
-            trainer, branches, n_branches, trainer.sample(trial_indices[-1])
+            trainer, branches, n_branches, trainer.sample(trial_indices[-1]),
+            teacher_state=teacher_state,
         )
         B, (mean, spread) = self.draw_B(
             samples, rule_state["B"], teacher_state["b_norm"], rng
@@ -189,7 +214,24 @@ class PerturbationTeacher(Teacher):
         )
         return dict(rule_state, B=B), teacher_state, info
 
-    def samples(self, trainer, branches, n_branches, sample):
+    def _credit_fn(self, trainer, T, cache):
+        """Cache batched spike credits and learning signals for a trial duration."""
+        key = float(T)
+        if key not in cache:
+            oracle, net, rule = trainer.oracle, trainer.net, trainer.rule
+            credit_fn, forward = oracle._spike_credit(key), oracle._forward(key)
+
+            def one(params, merged, read_at, y_star):
+                credit, ok = credit_fn(params, merged, read_at, y_star)
+                y, events = forward(params, merged, read_at)
+                dloss_dy = jax.grad(oracle._loss)(y, y_star)
+                ell = rule.learning_signals(net, events, read_at, dloss_dy)
+                return credit, ok, events[2], ell[:, self.channel], jnp.isnan(events[0]).any()
+
+            cache[key] = jax.jit(jax.vmap(one, in_axes=(0, None, None, None)))
+        return cache[key]
+
+    def samples(self, trainer, branches, n_branches, sample, *, teacher_state=None):
         """neuron -> samples: read-outs the branches' W_out (channel), hidden neurons their credit ratios."""
         net, out = trainer.net, {}
         if branches is None:
@@ -208,24 +250,23 @@ class PerturbationTeacher(Teacher):
             if n not in set(net.readout_neurons.tolist())
         ]
         ratios = {neuron: [] for neuron in others}
+        cache = {} if teacher_state is None else teacher_state.setdefault("credit_fns", {})
+        credit_all, ok_all, neuron_all, ell_all, incomplete = map(
+            np.asarray,
+            _in_chunks(
+                self._credit_fn(trainer, sample.T, cache),
+                (branches[0],),
+                (trainer.oracle.merged(sample), jnp.asarray(sample.read_at), sample.y_star),
+                self.chunk,
+            ),
+        )
+        if incomplete.any():
+            raise ValueError(
+                f"forward: the simulation did not reach T = {sample.T} within K = {trainer.K} events; raise K"
+            )
         for branch in range(n_branches):
-            branch_params = jax.tree_util.tree_map(
-                lambda leaf: leaf[branch], branches[0]
-            )
-            credit, ok = trainer.oracle.spike_credit(branch_params, sample)
-            y, events = trainer.oracle.forward(branch_params, sample)
-            _, dloss_dy = trainer.oracle.loss_and_dloss_dy(y, sample)
-            ell = np.asarray(
-                trainer.rule.learning_signals(
-                    net, events, jnp.asarray(sample.read_at), dloss_dy
-                )
-            )
-            ell = ell[:, self.channel]
-            credit, ok, neuron = (
-                np.asarray(credit),
-                np.asarray(ok),
-                np.asarray(events[2]),
-            )
+            credit, ok = credit_all[branch], ok_all[branch]
+            neuron, ell = neuron_all[branch], ell_all[branch]
             largest = np.max(np.abs(ell[ok])) if ok.any() else 0.0
             for hidden in others:
                 keep = ok & (neuron == hidden) & (np.abs(ell) > self.ell_min * largest)

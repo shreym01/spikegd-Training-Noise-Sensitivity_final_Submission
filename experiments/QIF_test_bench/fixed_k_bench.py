@@ -305,7 +305,7 @@ def compute_transfer(job, n_trials, supervision, source):
 def summarize(out):
     """table.csv per rule and N: mean and sd over seeds of the loss at trial 0, the final train loss (mean of the
     last 2.5% of trials), final / trial 0, the test loss and order score at every test sigma, and the median cosine of
-    the recurrent update with the exact gradient. Also summary.png against the read-out ratio k / N."""
+    the recurrent update with the exact gradient. Summary figures plot the read-out ratio k / N."""
     results = as_results(out)
     rows, missing = [], 0
     for name in rules():
@@ -408,6 +408,7 @@ def summarize(out):
     figure.tight_layout()
     if results.directory is not None:
         figure.savefig(results.directory / "summary.png", dpi=150)
+        figure.savefig(results.directory / "summary.svg")
     return rows, figure
 
 
