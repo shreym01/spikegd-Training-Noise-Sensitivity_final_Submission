@@ -4,6 +4,9 @@
 [![Python 3.10](https://img.shields.io/badge/Python-3.10-blue.svg)](https://docs.python.org/3/whatsnew/3.10.html)
 [![JAX](https://img.shields.io/badge/Framework-JAX-important)](https://github.com/google/jax)
 
+## WHILE THIS REPOSITORY IS THE FINAL SUBMISSION PLEASE REFER TO [Git_Repo](https://github.com/shreym01/spikegd-Training-Noise-Sensitivity_final_Submission/tree/main) FOR MOST UP-TO-DATE CODE AND RESULTS AS BUGS MAY BE UPDATED POST SUBMISSION. 
+
+
 This repository contains the code underlying the paper [*Smooth Exact Gradient Descent Learning in Spiking Neural Networks*](https://arxiv.org/abs/2309.14523). It shows how to perform gradient descent learning that is both exact and smooth (or at least continuous) in spiking neural networks. The scheme relies on neuron models whose spikes can only appear or vanish at the trial end, such as quadratic integrate-and-fire neurons. These neuron models further allow adding or removing spikes in a principled, gradient-based manner.
 
 We use event-based spiking neural network simulations, iterating over input and network spikes. The code is written in Python using [JAX](https://github.com/google/jax) and makes use of its automatic differentiation and JIT-compilation features.
@@ -26,7 +29,10 @@ The neuron models including methods to simulate networks of them and to compute 
 
 The `experiments` folder contains scripts and notebooks to generate the main results of the paper. They can also serve as a starting point to implement new experiments.
 
-Generated experiment results, including QIF batch runs, use Git-ignored `experiments/<module>/outputs/` folders by default.
+Experiments keep saved results and local datasets under `experiments/<module>/outputs/`.
+The MNIST notebook downloads its dataset to `experiments/mnist/outputs/data/`.
+Git ignores generated results and downloaded datasets. The bundled inputs for
+paper reproduction are versioned under `experiments/paper_analysis/outputs/data/`.
 
 ## New Code
 For instructions on the additional code, see:
@@ -34,6 +40,7 @@ For instructions on the additional code, see:
 - [Local learning rules notebook](experiments/local_rules/README.md)
 - [QIF capacity-bound notebook](experiments/capacity_bound/README.md)
 - [Refactored QIF test bench notebook](experiments/QIF_test_bench/README.md)
+- [Paper analysis notebook](experiments/paper_analysis/README.md)
 
 ## Citation
 

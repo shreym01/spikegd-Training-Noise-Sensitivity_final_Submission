@@ -4,6 +4,7 @@
 
 # Additional imports used by the experiment and numerical-check scripts.
 numpy
+pandas
 scipy
 mpmath
 

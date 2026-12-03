@@ -26,7 +26,7 @@ For a quick ratio run, set `batch_workers = 1`, `batch_trials = 10`, and `ratio_
 | Workflow | Location under `outputs/` |
 | --- | --- |
 | Ratio training | `ratio_results/runs/` |
-| Fixed-k training | `outputs/fixed_k_results` |
+| Fixed-k training | `fixed_k_results/runs/` |
 | Transfer | `transfer/<case>_<level>/runs/` inside the corresponding benchmark folder |
 | Curvature | `curvature/` inside the selected benchmark folder |
 | Teacher ablation | `teacher_ablation_results/` |
@@ -34,5 +34,10 @@ For a quick ratio run, set `batch_workers = 1`, `batch_trials = 10`, and `ratio_
 | Optimizer check | `optimizer_check_results/` |
 
 Each batch job writes one NPZ file by default. Summary tables and training plots go in the benchmark folder. The notebook reuses finished runs, even after a kernel restart. Use a new subfolder if you change the settings for the same job IDs. Set a workflow's `*_output` option to `None` to keep its runs in memory.
+
+The benchmark examples look for MNIST and TIMIT under `outputs/data/mnist/` and
+`outputs/data/TIMIT/` by default. Pass `data_root` to use an existing dataset
+elsewhere. Archived run logs and the teacher-ablation smoke run are in
+`outputs/logs/` and `outputs/abl_smoke/`.
 
 Load an archive with `np.load(path, allow_pickle=False)`. Training and transfer archives store trial losses, checkpoint weights and gradients, initial and final parameters, targets, and test inputs, readouts, and spike events. Under `test/<before|after>/<jitter>/`, use `input_offsets[i:i+2]` to find the start and end of sample `i` in the input arrays. Curvature archives store a Hessian for each input and include the matched exact run when available.

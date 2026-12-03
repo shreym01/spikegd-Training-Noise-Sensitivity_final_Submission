@@ -29,3 +29,4 @@ Run All generates the figures and checks the simulator and weight bounds. To run
 The notebook shows the figures inline and writes SVGs and `RUN_RESULTS.md` to `outputs/`. Rerunning a figure or check updates its section of the report. Set `OUTPUT_DIR = bench.OUTPUT_DIR / "my-run"` to save a separate run.
 
 The pseudospike figure reuses `outputs/data/pseudospike_data.npz`. Set `RECOMPUTE_PSEUDOSPIKE = True` to regenerate it.
+Earlier figure exports are in `outputs/reference/`.

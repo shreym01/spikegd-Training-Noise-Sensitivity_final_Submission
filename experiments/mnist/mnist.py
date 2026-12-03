@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from functools import partial
+from pathlib import Path
 
 import jax
 import jax.numpy as jnp
@@ -16,6 +17,8 @@ from tqdm.notebook import trange as trange_notebook
 
 from spikegd.models import AbstractPhaseOscNeuron, AbstractPseudoPhaseOscNeuron
 from spikegd.utils.plotting import formatter, petroff10
+
+DATA_DIR = Path(__file__).resolve().parent / "outputs" / "data"
 
 # %%
 ############################
@@ -484,7 +487,7 @@ def run(
 
     # Data
     torch.manual_seed(seed)
-    train_loader, test_loader = load_data(datasets.MNIST, "data", config)
+    train_loader, test_loader = load_data(datasets.MNIST, str(DATA_DIR), config)
 
     # Parameters
     key = random.PRNGKey(seed)
@@ -555,7 +558,7 @@ def run_example(p: list, neuron: AbstractPseudoPhaseOscNeuron, config: dict) -> 
 
     # Data
     torch.manual_seed(seed)
-    _, test_loader = load_data(datasets.MNIST, "data", config)
+    _, test_loader = load_data(datasets.MNIST, str(DATA_DIR), config)
 
     input, label = next(iter(test_loader))
     input, label = jnp.array(input[2]), jnp.array(label[2])

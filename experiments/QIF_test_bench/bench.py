@@ -56,8 +56,8 @@ TASKS = {
         dict(n_symbols=3, sequence_length=3, delay=3, n_train=16, n_test=4),
     ),
     "add": (AddTask, dict(sequence_length=4, n_train=16, n_test=4)),
-    "mnist": (MnistTask, dict(n_train=16, n_test=4)),
-    "timit": (TimitTask, dict(max_sentences=4)),
+    "mnist": (MnistTask, dict(n_train=16, n_test=4, data_root=str(OUTPUT_DIR / "data" / "mnist"))),
+    "timit": (TimitTask, dict(max_sentences=4, data_root=str(OUTPUT_DIR / "data" / "TIMIT"))),
 }
 
 
